@@ -148,7 +148,8 @@ def builtinHeads : List String :=
     "shr_w", "BitAnd", "BitOr", "BitXor", "shl", "shr", "Shl", "Shr",
     "eq", "Eq", "ne", "Ne", "lt", "le", "gt", "ge", "Lt", "Le", "Gt", "Ge",
     "not", "Not", "and", "And", "or", "Or", "&&", "||", "min", "max",
-    "expect", "is_err", "is_none", "is_ok", "is_some", "unwrap", "unwrap_or", "select" ]
+    "expect", "is_err", "is_none", "is_ok", "is_some", "unwrap", "unwrap_or", "select",
+    "ok_or", "map_err" ]
 
 /-- No builtin head contains `:`, so no head `q::h` is a builtin head. -/
 theorem colon_not_mem_builtinHeads : ∀ s ∈ builtinHeads, ':' ∉ s.toList := by
@@ -272,15 +273,25 @@ partial def extractDefIdName (j : Json) (collisions : List String := [])
       -- local definition of the same short name (`shadowsLocalFn`): the two are
       -- distinct functions, and only the qualified one is absent from the
       -- emitted defs, which is what routes it into the `Deps` class.
+      --
+      -- An item of the crate whose short name is a builtin head (a free `fn new`
+      -- beside `Vec::new`) is in `collisions` (`fnNameCollisions`); at the crate
+      -- root it has no parent and is qualified by its krate. An item of
+      -- `builtinKrates` whose short name is a builtin head keeps that head, the key
+      -- of the builtin table, so `Vec::new` stays `new` beside a local `m_new`.
       let qualified :=
         match names.reverse with
         | _ :: parent :: _ => s!"{parent}_{base}"
-        | _ => base
+        | _ => if builtinHeads.contains n && krateOf != "" then s!"{krateOf}_{base}" else base
       let krateName : String := (inner.getObjValAs? String "krate").toOption.getD ""
+      let builtinItem := builtinKrates.contains krateName && builtinHeads.contains n
       -- A method declared by a trait (`kind: AssocFn` under a `Trait` parent),
       -- called on a type parameter, has no body in the export; when a local
       -- function has the same short name, the trait method is qualified with
-      -- the trait's name so the call does not reach that function.
+      -- the trait's name so the call does not reach that function. A method of
+      -- a trait of `builtinKrates` whose name is a builtin head
+      -- (`core::cmp::PartialEq::eq`) keeps that head, which the printer reads
+      -- as the runtime operation (`Hax.beq` over the type's `BEq` instance).
       let parentKind : Option String := do
         let p ← (inner.getObjVal? "parent").toOption
         let pc ← (p.getObjVal? "contents").toOption
@@ -289,7 +300,9 @@ partial def extractDefIdName (j : Json) (collisions : List String := [])
       let traitMethodShadow :=
         (inner.getObjValAs? String "kind").toOption == some "AssocFn"
           && parentKind == some "Trait" && lc.fnNames.contains n
-      if collisions.contains n || shadowsLocalFn lc krateName n || traitMethodShadow then
+          && !builtinItem
+      if (collisions.contains n && !builtinItem) || shadowsLocalFn lc krateName n
+          || traitMethodShadow then
         qualified
       else base
     | none =>
@@ -1767,11 +1780,15 @@ def hashMapAsEntries (krate n : String) (args : List ImpType) : ImpType :=
 def stringBytesType : ImpType := .slice (.uint .w8)
 
 /-- The type of an ADT `n` of krate `krate` with type arguments `args`:
-    `alloc::string::String` is `stringBytesType`, and every other ADT is
+    `alloc::string::String` is `stringBytesType`; `core::ops::Range<t>` is the
+    sequence of its elements `[t]`, the value `Hax.Range lo hi` of the runtime
+    (the positions `lo, …, hi - 1`); and every other ADT is
     `hashMapAsEntries krate n args`. -/
 def adtAsType (krate n : String) (args : List ImpType) : ImpType :=
   if (krate == "alloc" || krate == "std") && n == "String" then stringBytesType
-  else hashMapAsEntries krate n args
+  else match krate, n, args with
+    | "core", "Range", [t] => .slice t
+    | _, _, _ => hashMapAsEntries krate n args
 
 /-- Extract generic_args from an Adt/Array/Tuple inner value. -/
 def extractGenericArgs (adtInner : Json) : Array Json :=
@@ -2289,9 +2306,20 @@ def tTryMatch? (k : TryOperand) (c : TExpr) (arms : List (ImpPat × TExpr)) :
     pure (.match_ c [(.okPat q, b),
       (.errPat (.varPat r), .mk (.earlyReturn (.mk (.app "Err" [err]) fTy)) bTy)])
 
-/-- Whether a term is a `match` with an arm that returns from the function. -/
+/-- Whether a return from the function is reached through the arms of a `match`,
+    the branches of an `if` and the bodies of `let`s and sequences of a term: a
+    term whose value is one of its results or the return. -/
+partial def tReturnsInTail (e : TExpr) : Bool :=
+  if let .match_ _ arms := e.kind then arms.any fun (_, b) => tReturnsInTail b
+  else if let .ifThenElse _ t f := e.kind then tReturnsInTail t || tReturnsInTail f
+  else if let .letBind _ _ b := e.kind then tReturnsInTail b
+  else if let .seq _ b := e.kind then tReturnsInTail b
+  else e.kind matches .earlyReturn _
+
+/-- Whether a term is a `match` or an `if` that returns from the function in an
+    arm or a branch, at any depth of the arms and branches (`tReturnsInTail`). -/
 def tIsEarlyExitMatch : TExpr → Bool
-  | .mk (.match_ _ arms) _ => arms.any fun (_, b) => (b.kind matches .earlyReturn _)
+  | e@(.mk (.match_ _ _) _) | e@(.mk (.ifThenElse _ _ _) _) => tReturnsInTail e
   | _ => false
 
 /-- The leading `let`s of a term whose names have the prefix `tryBindPrefix`,
@@ -3046,6 +3074,159 @@ def qualifyAdtCollisions (j : Json) : Except String Json := do
     | .arr items => .arr (items.map (renameAdtItemIdent ren))
     | _ => j
   return renameAdtPaths ren j
+
+/-! ## Short-name collisions of external ADTs
+
+A struct, enum or union of a dependency crate that the export does not define is
+an opaque type of the emitted file, named by the last segment of its path. Two
+such types of one short name (`libcrux_kem::Algorithm` and
+`libcrux_hkdf::Algorithm`), or one such type and a definition of the export
+(`libcrux_kem::Error` and the crate's own `Error`), are told apart by naming each
+external type by its shortest distinguishing qualification
+(`qualifyExternalAdtCollisions`), so that each crate has its own opaque type. -/
+
+/-- The key (`defIdKeyOf?`) of a resolved `DefId` value `v` of a struct, enum or
+    union that is not local and whose krate is not in `builtinKrates`; `none` for
+    any other value. -/
+def extAdtKey? (v : Json) : Option (String × Array String) := do
+  let key ← defIdKeyOf? v
+  guard !(builtinKrates.contains key.1)
+  guard ((v.getObjVal? "is_local").toOption == some (.bool false))
+  let kind ← (v.getObjValAs? String "kind").toOption
+  guard (adtItemKinds.contains kind)
+  let last ← key.2.back?
+  guard (last != "")
+  pure key
+
+/-- The keys (`extAdtKey?`) of the `DefId` values of `j` at any depth, each id
+    node (`idNodeOf?`) visited once. -/
+partial def extAdtKeys (j : Json) : List (String × Array String) :=
+  ((go j).run ({}, [])).2.2.eraseDups
+where
+  /-- The traversal of `extAdtKeys`, with the ids visited and the keys found. -/
+  go (j : Json) : StateM (Std.HashSet Nat × List (String × Array String)) Unit := do
+    match j with
+    | .arr xs => xs.forM go
+    | .obj t =>
+      if let some (n, _) := idNodeOf? t then
+        if (← get).1.contains n then return
+        modify fun (s, ks) => (s.insert n, ks)
+      if let some key := extAdtKey? j then
+        modify fun (s, ks) => (s, key :: ks)
+      else
+        for (_, v) in t.toList do go v
+    | .null | .bool _ | .num _ | .str _ => pure ()
+
+/-- The item array `j` with every external ADT (`extAdtKeys`) whose short name
+    another external ADT or an ADT definition of `j` shares named by its shortest
+    distinguishing qualification (`adtCollisionRenames`) in every `DefId` on or
+    under its path; the definitions of `j` keep their names. An export without
+    such a collision is returned unchanged; an error names a qualified name that
+    is the name of a definition of `j`. -/
+def qualifyExternalAdtCollisions (j : Json) : Except String Json := do
+  let locals := adtDefKeys j
+  let exts := (extAdtKeys j).filter (!locals.contains ·)
+  let short (k : String × Array String) : Option String := k.2.back?
+  let localShorts := locals.map short
+  let clashing := exts.filter fun k =>
+    localShorts.contains (short k) || exts.any fun o => o != k && short o == short k
+  if clashing.isEmpty then return j
+  let ren ← adtCollisionRenames (locals ++ clashing)
+  let ren := ren.filter fun (k, _) => clashing.contains k
+  for (key, nm) in ren do
+    if localShorts.contains (some nm) then
+      throw s!"ADT name collision: the qualified name `{nm}` of \
+        `{"::".intercalate (key.1 :: key.2.toList)}` is the name of a definition"
+  return renameAdtPaths ren j
+
+/-! ## Short-name collisions of external inherent methods
+
+A method of an inherent `impl` of a dependency crate is called by its short name,
+and a call of it reaches the `Deps` class as a field of that name. Two such
+methods of one short name in distinct `impl`s (`libcrux_kem`'s `PrivateKey::encode`
+and `PublicKey::encode`, in its `impl`s 7 and 8) are named
+`Impl<d>_<name>` by the disambiguator `d` of their `impl`
+(`qualifyExternalInherentCollisions`), each a field of its own type. -/
+
+/-- A method of an inherent `impl` of a dependency crate, as its krate, the names
+    of the path segments before its `impl`, the disambiguator of the `impl` and
+    the method's short name. -/
+abbrev ExtInherentKey := String × Array String × Nat × String
+
+/-- The key (`ExtInherentKey`) of a resolved `DefId` value `v` of an `AssocFn`
+    that is not local, outside `builtinKrates`, whose path ends in an `impl`
+    segment and the method name, whose parent is an inherent `impl`
+    (`of_trait` false), and whose name is no builtin head; `none` for any other
+    value. -/
+def extInherentKey? (v : Json) : Option ExtInherentKey := do
+  let (k, names) ← defIdKeyOf? v
+  guard !(builtinKrates.contains k)
+  guard ((v.getObjVal? "is_local").toOption == some (.bool false))
+  guard ((v.getObjValAs? String "kind").toOption == some "AssocFn")
+  let .arr segs ← (v.getObjVal? "path").toOption | none
+  guard (segs.size ≥ 2)
+  let implSeg := segs[segs.size - 2]!
+  guard ((implSeg.getObjVal? "data").toOption == some (.str "Impl"))
+  let d ← (implSeg.getObjValAs? Nat "disambiguator").toOption
+  let parent ← (v.getObjVal? "parent").toOption
+  let imp ← ((defIdValue parent).getObjVal? "kind" >>= (·.getObjVal? "Impl")).toOption
+  guard ((imp.getObjVal? "of_trait").toOption == some (.bool false))
+  let m ← names.back?
+  guard (m != "" && !builtinHeads.contains m)
+  pure (k, names.extract 0 (names.size - 2), d, m)
+
+/-- The keys (`extInherentKey?`) of the `DefId` values of `j` at any depth, each
+    id node (`idNodeOf?`) visited once. -/
+partial def extInherentKeys (j : Json) : List ExtInherentKey :=
+  ((go j).run ({}, [])).2.2.eraseDups
+where
+  /-- The traversal of `extInherentKeys`, with the ids visited and the keys found. -/
+  go (j : Json) : StateM (Std.HashSet Nat × List ExtInherentKey) Unit := do
+    match j with
+    | .arr xs => xs.forM go
+    | .obj t =>
+      if let some (n, _) := idNodeOf? t then
+        if (← get).1.contains n then return
+        modify fun (s, ks) => (s.insert n, ks)
+      if let some key := extInherentKey? j then
+        modify fun (s, ks) => (s, key :: ks)
+      else
+        for (_, v) in t.toList do go v
+    | .null | .bool _ | .num _ | .str _ => pure ()
+
+/-- The new name of each key of `keys` whose method name another key of `keys`
+    shares: `Impl<d>_<name>`, prefixed by the krate and `_` when another key of
+    that name has the same `d`. -/
+def extInherentRenames (keys : List ExtInherentKey) : List (ExtInherentKey × String) :=
+  let keys := keys.eraseDups
+  let ms := (keys.map (·.2.2.2)).eraseDups
+  ms.flatMap fun m =>
+    let g := keys.filter (·.2.2.2 == m)
+    if g.length < 2 then []
+    else
+      let short (k : ExtInherentKey) : String := s!"Impl{k.2.2.1}_{m}"
+      g.map fun k =>
+        if (g.filter (short · == short k)).length > 1 then (k, s!"{k.1}_{short k}")
+        else (k, short k)
+
+/-- The `DefId` value `o` with the name of its last path segment replaced by the
+    new name `ren` gives its key; `none` when `ren` renames no key of `o`. -/
+def renameExtInherentDefId (ren : List (ExtInherentKey × String)) (o : Json) :
+    Option Json := do
+  let key ← extInherentKey? o
+  let nm ← ren.lookup key
+  let .arr path ← (o.getObjVal? "path").toOption | none
+  let path := path.modify (path.size - 1) fun seg =>
+    seg.setObjVal! "data" (Json.mkObj [("ValueNs", .str nm)])
+  pure (o.setObjVal! "path" (.arr path))
+
+/-- The export `j` with every external inherent method whose short name a method
+    of another external inherent `impl` shares (`extInherentKeys`,
+    `extInherentRenames`) named `Impl<d>_<name>` in every `DefId` that names it.
+    An export without such a collision is returned unchanged. -/
+def qualifyExternalInherentCollisions (j : Json) : Json :=
+  let ren := extInherentRenames (extInherentKeys j)
+  if ren.isEmpty then j else rewriteIdShared (renameExtInherentDefId ren) j
 
 /-- Extract the function name from a hax `Fn` item's `ident` field.
     Format: `[name_string, span_object]`. -/
@@ -4116,6 +4297,22 @@ def isCoreRangeTy (tyJ : Json) : Bool :=
   | some ("core", "Range") | some ("core", "RangeInclusive") => true
   | _ => false
 
+/-- The index `r` of `a[r]` as the range literal `Range lo hi`, which the printer
+    reads as a slice, when `r` is a variable whose export node `node` has the type
+    `core::ops::Range`: a range value is the sequence of its positions
+    (`adtAsType`), so `lo` is its first element and `hi` is `lo` plus its length.
+    Any other index is returned unchanged. -/
+def tRangeVarIndex (r : TExpr) (node : Json) : TExpr :=
+  match r.kind, node.getObjVal? "ty" with
+  | .var _, .ok tyJ =>
+    if adtKrateLeaf? tyJ == some ("core", "Range") then
+      let usz : ImpType := .uint .wsize
+      let lo : TExpr := .mk (.app "index" [r, .mk (.lit (.int 0)) usz]) usz
+      let hi : TExpr := .mk (.app "add" [lo, .mk (.app "len" [r]) usz]) usz
+      .mk (.app "Range" [lo, hi]) r.ty
+    else r
+  | _, _ => r
+
 /-- Whether a type is a sequence (array, slice or `Vec`) seen through references. -/
 def isSeqImpType : ImpType → Bool
   | .array _ _ | .slice _ => true
@@ -4175,6 +4372,22 @@ def forLoopRefusal? (m : Json) : Option String := do
       | none => "this iterator"
     some (s!"unsupported construct: a `for` loop over {name} " ++
       "(an iterator adapter the loop translation does not model)")
+
+/-- The `core` iterator methods without a translation: `Iterator::step_by` and the
+    string splitters `str::split_whitespace` and `str::split_ascii_whitespace`. A call of
+    one is refused (`iterAdapterCallRefusal?`); a `for` loop over one is refused by
+    `forLoopRefusal?`. -/
+def unmodelledIterAdapters : List String :=
+  ["step_by", "split_whitespace", "split_ascii_whitespace"]
+
+/-- The refusal of a hax `Call` node `j` whose callee is a `core` method of
+    `unmodelledIterAdapters`. A function holding such a call can be made a `Deps`
+    operation with `haxpipeT --opaque`. -/
+def iterAdapterCallRefusal? (j : Json) : Option String := do
+  let (k, f, _) ← haxCallee? j
+  guard (k == "core" && unmodelledIterAdapters.contains f)
+  some (s!"unsupported construct: a call of the iterator method `{f}` " ++
+    "(no translation models it; `--opaque` makes the function a `Deps` operation)")
 
 /-- Whether a hax place expression is rooted at a captured variable (`UpvarRef`),
     through fields, tuple fields, indexing and dereferences. -/
@@ -4401,7 +4614,7 @@ partial def bodyRefusal? (loopId : Option Nat) (argPos : Bool) (j : Json) :
         let argsR := match (c.getObjVal? "Call" >>= (·.getObjValAs? (Array Json) "args")) with
           | .ok args => args.toList.findSome? (bodyRefusal? loopId true)
           | _ => none
-        argsR <|> bodyRefusal? loopId false (field "Call" "fun")
+        iterAdapterCallRefusal? j <|> argsR <|> bodyRefusal? loopId false (field "Call" "fun")
       | some "Borrow" =>
         let isMut := ((c.getObjVal? "Borrow" >>= (·.getObjVal? "borrow_kind") >>=
           (·.getObjVal? "Mut")).toOption).isSome
@@ -4638,6 +4851,14 @@ where
         return .app "panic" []
       let argsJ ← data.getObjValAs? (Array Json) "args"
       let args ← argsJ.toList.attach.mapM (fun ⟨a, _h⟩ => parseHaxTExpr a implMap)
+      -- The overloaded `core::ops::Index::index(a, r)` (a `Vec` indexed by `r`) with `r` a
+      -- variable of type `core::ops::Range` is the slice of `a` over `r`, as for an
+      -- `Index` node (`tRangeVarIndex`).
+      let args := if funName == "index" && callKrate funJ == "core" then
+          match args, argsJ.toList with
+          | [a, r], [_, rJ] => [a, tRangeVarIndex r rJ]
+          | _, _ => args
+        else args
       -- A call of a method of `primeir_hax::Field` resolved to a field `impl`
       -- of the crate takes its modulus-tagged head (`fieldTaggedHead?`).
       if let some h := fieldTaggedHead? funJ args.length implMap then
@@ -4999,7 +5220,8 @@ where
 
     else if let .ok data := j.getObjVal? "Index" then
       let lhs ← parseHaxTExpr (← data.getObjVal? "lhs") implMap
-      let index ← parseHaxTExpr (← data.getObjVal? "index") implMap
+      let indexJ ← data.getObjVal? "index"
+      let index := tRangeVarIndex (← parseHaxTExpr indexJ implMap) indexJ
       return (tFloatEarlyExitArgs "index" [lhs, index] (extractNodeType _parentJ)).kind
 
     else if let .ok data := j.getObjVal? "Cast" then
@@ -5014,6 +5236,12 @@ where
       | _ =>
         -- The outer decorated node has the target type.
         let targetWidth := castTag? source.ty (extractExprType _parentJ)
+        -- The only ADT an `as` cast accepts is a field-less enum, whose value is
+        -- cast through its discriminant `E.discriminant` (`EnumInfo.discriminantDef?`).
+        let source := match source.ty with
+          | .adt e _ =>
+            TExpr.mk (.app s!"{ImpType.sanitizeAdtShortName e}::discriminant" [source]) .int
+          | _ => source
         match targetWidth with
         | some w => return .app s!"cast#{w}" [source]
         | none => return .app "cast" [source]
@@ -6109,14 +6337,21 @@ partial def localCrateOfExport (root : Json) : LocalCrate :=
     fnNames := (pairs.map (·.2)).eraseDups }
 
 /-- The short names of functions and constants that two distinct parents define
-    (`collectFnNameParents`). Such a name is qualified by its parent (`parent_name`,
-    `extractDefIdName`) at the definition and at every call and read. -/
+    (`collectFnNameParents`), followed by the builtin heads (`builtinHeads`) that a
+    function or constant of a crate outside `builtinKrates` defines
+    (`collectItemKrateNames`). Such a name is qualified by its parent (`parent_name`,
+    `extractDefIdName`), or at the crate root by its krate, at the definition and at
+    every call and read; an item of `builtinKrates` keeps its head. -/
 partial def fnNameCollisions (root : Json) : List String :=
   let items := match root with | .arr xs => xs.toList | _ => []
   let pairs := collectFnNameParents items
   let names := (pairs.map (·.1)).eraseDups
-  names.filter fun nm =>
+  let twoParents := names.filter fun nm =>
     ((pairs.filter (·.1 == nm)).map (·.2)).eraseDups.length > 1
+  let builtinShadows := (collectItemKrateNames items).filterMap fun (k, nm) =>
+    if !builtinKrates.contains k && builtinHeads.contains nm && !twoParents.contains nm
+    then some nm else none
+  twoParents ++ builtinShadows.eraseDups
 
 /-- Whether the `impl` item `implItem` is a method whose first parameter is
     `self`. Its parameters sit under `kind.Fn`, or under `kind.Fn.def`. -/
@@ -6218,6 +6453,18 @@ def itemIsHaxOpaque (it : Json) : Bool :=
     calls the field of its name of the generated `Deps` class, typed by the call. -/
 def fnItemIsHaxOpaque (it : Json) : Bool :=
   (it.getObjVal? "kind" >>= (·.getObjVal? "Fn")).toOption.isSome && itemIsHaxOpaque it
+
+/-- Whether the function item `it`, whose definition has the emitted name `emitted`, is
+    opaque: it carries `#[hax_lib::opaque]` (`fnItemIsHaxOpaque`), or `opaqueFns` (the
+    names of `haxpipeT --opaque`) holds its emitted name, after the qualification of a
+    colliding name and the self-type prefix of a method, or its Rust name. An opaque
+    function contributes no definition and its body is not parsed; a call of it calls
+    the field of its emitted name of the generated `Deps` class, as a call of a function
+    the export does not define. -/
+def fnItemIsOpaque (opaqueFns : List String) (it : Json) (emitted : String) : Bool :=
+  fnItemIsHaxOpaque it ||
+    (it.getObjVal? "kind" >>= (·.getObjVal? "Fn")).toOption.any fun fd =>
+      opaqueFns.contains emitted || opaqueFns.contains (haxFnItemName it fd [])
 
 /-- The methods every trait `impl` block of the extracted crate defines, as
     `(impl interning id, trait short name, self-type short name, method name)`,
@@ -7054,12 +7301,14 @@ def distinctDefNames {α β : Type} (parsed : List (String × α × TExpr × β)
     `impl`s of one self type define at distinct type arguments is named by the head
     of the argument (`inherentMethodCollisions`).
 
-    A function under `#[hax_lib::opaque]` (`fnItemIsHaxOpaque`) contributes no
-    definition and its body is not parsed: its calls call the field of its name of
-    the generated `Deps` class. -/
+    A function under `#[hax_lib::opaque]`, or whose emitted or Rust name is in
+    `opaqueFns` (`fnItemIsOpaque`), contributes no definition and its body is not
+    parsed: its calls call the field of its emitted name of the generated `Deps`
+    class. -/
 partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNames := [])
     (resolveTraitImpls : Bool := true) (traitImplConsts : Bool := false)
-    (nominalKrates : List String := []) (keepGoing : Bool := false) :
+    (nominalKrates : List String := []) (keepGoing : Bool := false)
+    (opaqueFns : List String := []) :
     Except String ((ImpExpr × List (String × FnTypeInfo)
                    × List (String × TExpr) × List (String × TExpr))
                    × List (String × String)) := do
@@ -7107,9 +7356,9 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
     let mut srcs : List String := []
     let mut refused : List (String × String) := []
     for item in items do
-      -- A function under `#[hax_lib::opaque]` has no definition; its calls call the
-      -- `Deps` field of its name (`fnItemIsHaxOpaque`).
-      if fnItemIsHaxOpaque item then continue
+      -- An opaque function has no definition; its calls call the `Deps` field of its
+      -- name (`fnItemIsOpaque`).
+      if fnItemIsOpaque opaqueFns item (itemName item) then continue
       let rk ← checkItem item (itemName item)
       unless rk.isEmpty do
         refused := refused ++ rk
@@ -7174,8 +7423,9 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
                 match selfName, impl.getObjValAs? (Array Json) "items" with
                 | some sn, .ok implItems =>
                   for implItem in implItems do
-                    if fnItemIsHaxOpaque implItem then continue
                     let iName := itemName implItem
+                    if fnItemIsOpaque opaqueFns implItem s!"{pfx sn iName}_{iName}" then
+                      continue
                     let rk ← checkItem implItem s!"{pfx sn iName}_{iName}"
                     unless rk.isEmpty do
                       refused := refused ++ rk
@@ -7197,8 +7447,10 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
                 match implId, impl.getObjValAs? (Array Json) "items" with
                 | some iid, .ok implItems =>
                   for implItem in implItems do
-                    if fnItemIsHaxOpaque implItem then continue
                     let m := itemName implItem
+                    let emitted := ((implMap.traitImplMethods.find? fun p =>
+                      p.1 == iid && p.2.1 == m).map (·.2.2)).getD m
+                    if fnItemIsOpaque opaqueFns implItem emitted then continue
                     let rk ← checkItem implItem m
                     unless rk.isEmpty do
                       refused := refused ++ rk
@@ -7211,9 +7463,7 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
                     unless !isFnItem || implMap.traitImplMethods.any
                         (fun p => p.1 == iid && p.2.1 == m) do
                       continue
-                    let defName := ((implMap.traitImplMethods.find? fun p =>
-                      p.1 == iid && p.2.1 == m).map (·.2.2)).getD m
-                    let (r?, rf) ← tryItem implItem defName
+                    let (r?, rf) ← tryItem implItem emitted
                     refused := refused ++ rf
                     match r? with
                     | some (mName, raw, proc, ti) =>
@@ -7486,10 +7736,13 @@ def parseTypeAliasDefsFromJson (j : Json) : List TypeAliasInfo :=
     field types; `[]` means a unit variant. Tuple variants
     (`Foo(A, B)`) and struct variants (`Foo { x: A, y: B }`) are
     flattened to their positional shape; field names are dropped
-    (downstream we always pattern-match positionally). -/
+    (downstream we always pattern-match positionally). `discr` is the
+    variant's discriminant when the export determines it
+    (`variantDiscriminants`). -/
 structure EnumVariantInfo where
   name : String
   payload : List ImpType := []
+  discr : Option Int := none
   deriving Inhabited
 
 /-- A Rust enum definition: name + variants. -/
@@ -7497,6 +7750,44 @@ structure EnumInfo where
   name : String
   variants : List EnumVariantInfo
   deriving Inhabited
+
+/-- The explicit discriminant of a variant JSON: the integer literal of its
+    `disr_expr`, or `none` when it has none or another expression. -/
+def explicitDiscriminant? (variantJ : Json) : Option Int := do
+  let lit ← ((variantJ.getObjVal? "disr_expr" >>= (·.getObjVal? "body") >>=
+    (·.getObjVal? "expr") >>= (·.getObjVal? "contents") >>=
+    (·.getObjVal? "Literal"))).toOption
+  let neg ← (lit.getObjValAs? Bool "neg").toOption
+  let digits ← ((lit.getObjVal? "lit" >>= (·.getObjVal? "node") >>=
+    (·.getObjVal? "Int"))).toOption
+  let s ← (digits.getArrVal? 0 >>= Json.getStr?).toOption
+  let n ← s.toNat?
+  return if neg then -(n : Int) else n
+
+/-- The discriminants of the variants `variants` of an enum, in order. A variant
+    with `discr: {"Relative": k}` has the value of the last explicit discriminant
+    before it, or `0` when there is none, plus `k` (rustc's `VariantDiscr`); an
+    explicit one has the value of its literal. A variant whose explicit
+    discriminant is no literal, and every relative one after it, has none. -/
+def variantDiscriminants (variants : List Json) : List (Option Int) :=
+  (variants.foldl (fun (acc, base) vj =>
+    let relative := (vj.getObjVal? "discr" >>= (·.getObjValAs? Nat "Relative")).toOption
+    match relative with
+    | some k => (acc ++ [base.map (· + (k : Int))], base)
+    | none =>
+      let v := explicitDiscriminant? vj
+      (acc ++ [v], v)) (([] : List (Option Int)), (some 0 : Option Int))).1
+
+/-- The definition `E.discriminant : E → Int` of a field-less enum `E` whose
+    discriminants are all known, the value of a Rust `as` cast of an `E`; `none`
+    for any other enum. -/
+def EnumInfo.discriminantDef? (ei : EnumInfo) : Option String := do
+  guard (!ei.variants.isEmpty && ei.variants.all (·.payload.isEmpty))
+  let arms ← ei.variants.mapM fun v => v.discr.map fun d =>
+    let ds := if d < 0 then s!"({d})" else toString d
+    s!"  | .{v.name} => {ds}"
+  return s!"/-- The discriminant of `{ei.name}`, the value of an `as` cast. -/\n" ++
+    s!"def {ei.name}.discriminant : {ei.name} → Int\n" ++ "\n".intercalate arms
 
 /-- Parse the positional payload types of one enum variant from its
     hax JSON. Returns `[]` for unit variants. Handles two shapes:
@@ -7552,11 +7843,13 @@ partial def parseEnumDefs (items : List Json) : List EnumInfo :=
       let variantsJ := enumData.toList[2]?
       match variantsJ with
       | some (Json.arr variantList) =>
-        let variants := variantList.toList.filterMap fun vj =>
+        let discrs := variantDiscriminants variantList.toList
+        let variants := (variantList.toList.zip discrs).filterMap fun (vj, d) =>
           match vj.getObjVal? "ident" with
           | Except.ok (Json.arr identPair) => match identPair.toList with
             | (Json.str n) :: _ =>
-              some ({ name := n, payload := parseEnumVariantPayload vj } : EnumVariantInfo)
+              some ({ name := n, payload := parseEnumVariantPayload vj, discr := d } :
+                EnumVariantInfo)
             | _ => none
           | _ => none
         some { name := name, variants := variants }

@@ -91,7 +91,44 @@ partial def collectTAppCalls : TExpr → List (String × Nat × List ImpType × 
   -- `.ann e ty` is a type-ascription wrapper; recurse into the payload
   -- so calls beneath the ascription are still discovered.
   | .mk (.ann e) _ => collectTAppCalls e
+  -- The calls in the body of a closure, other than calls of its parameters.
+  | .mk (.lam ps body) _ => (collectTAppCalls body).filter fun (f, _) => !ps.contains f
   | _ => []
+
+/-- The ADTs a type names, by their short names. -/
+partial def adtShortNames : ImpType → List String
+  | .adt n args => ImpType.sanitizeAdtShortName n :: args.flatMap adtShortNames
+  | .tuple es => es.flatMap adtShortNames
+  | .option t | .ref t _ | .slice t | .array t _ => adtShortNames t
+  | .result a b | .controlFlow a b => adtShortNames a ++ adtShortNames b
+  | .fn ps r => ps.flatMap adtShortNames ++ adtShortNames r
+  | _ => []
+
+/-- The ADTs whose values the calls `calls` compare: those named in the argument
+    types of an equality test or of a call of a generic function of
+    `genericFns` (whose bounds may ask for `BEq`), closed under the payload types
+    of the enums `enumMeta` and the field types of the structs `structMeta`, of
+    which a derived `BEq` needs an instance each. When an equality test has an
+    argument of unknown type, every enum of `enumMeta` is taken. -/
+def comparedAdts (calls : List (String × Nat × List ImpType × ImpType))
+    (genericFns : List String) (enumMeta : List HaxAdapter.EnumInfo)
+    (structMeta : StructMeta) : List String :=
+  let cmpHeads := ["eq", "Eq", "ne", "Ne", "PartialEq_eq", "PartialEq_ne", "beq", "bne",
+    "contains"]
+  let unknownCmp := calls.any fun (f, _, argTys, _) =>
+    cmpHeads.contains ((f.splitOn "#").headD f) && argTys.any (·.isUnknown)
+  let seeds := if unknownCmp then enumMeta.map (·.name)
+    else calls.flatMap fun (f, _, argTys, _) =>
+      let base := (f.splitOn "#").headD f
+      if cmpHeads.contains base || genericFns.contains base then argTys.flatMap adtShortNames
+      else []
+  let step (ns : List String) : List String :=
+    (ns ++ ns.flatMap fun n =>
+      (enumMeta.filter (·.name == n)).flatMap (fun ei =>
+          ei.variants.flatMap fun v => v.payload.flatMap adtShortNames) ++
+        (structMeta.filter (·.1 == n)).flatMap fun (_, fs) =>
+          fs.flatMap fun (_, _, t) => adtShortNames t).eraseDups
+  Nat.repeat step (enumMeta.length + structMeta.length + 1) seeds.eraseDups
 
 /-- Collect names bound by an `ImpPat`. These are introduced as locals
     in the arm body and must extend `bound` for free-var collection. -/
@@ -434,6 +471,22 @@ def traitImplDepTypeConflicts (tdefs : List (String × TExpr))
     if keys.length > 1 && atArity.any (fun (_, _, _, fromImpl) => fromImpl) then some f
     else none).eraseDups
 
+/-- The binders of the `Deps` field of the external function `d` whose argument and
+    result types are `tys`, each preceded by a space: the binders of the crate's
+    generic function `d` (a function the crate defines and `--opaque` makes a `Deps`
+    operation, `ClassEmit.GenericFn.binders`), then `{P : Type} [Inhabited P]` for
+    every other type variable `P` of `tys`, such as the parameter `impl_CryptoRng`
+    of a Rust argument type `impl CryptoRng + RngCore`. A call names a type
+    parameter that the field's signature leaves out (`typeArgCallHeads`). -/
+def depFieldBinders (hooks : ClassEmit.ClassHooks) (sl : String → Option String)
+    (d : String) (tys : List ImpType) : String :=
+  let g? := hooks.genericFns.find? (·.name == d)
+  let own := (g?.map (·.typeParams)).getD []
+  let loose := (tys.flatMap ClassEmit.typeVarNames).eraseDups.filter (!own.contains ·)
+  let bs := ((g?.map (·.binders sl)).toList.filter (!·.isEmpty)) ++
+    loose.map fun p => s!"\{{p} : Type} [Inhabited {p}]"
+  String.join (bs.map (" " ++ ·))
+
 /-- Generate the deps class and struct definitions using typed information from TExprs.
     This replaces `generatePreamble` by using types directly from the TExpr tree
     instead of ~300 lines of heuristic detection.
@@ -770,7 +823,8 @@ def generatePreambleTyped (tdefs : List (String × TExpr))
                 else "Array Int"
               else if retStr == "Int" && !usedAsInt then retStr  -- trust TExpr type
               else retStr
-          s!"  {sanitizeName (depOpBaseName d)} : {retStr}"
+          let binders := depFieldBinders classHooks structLookup d [retType]
+          s!"  {sanitizeName (depOpBaseName d)}{binders} : {retStr}"
         else
           -- Default arg type: match untyped pipeline's logic
           let hasArrayArg := argTypes.any fun ty =>
@@ -783,7 +837,8 @@ def generatePreambleTyped (tdefs : List (String × TExpr))
               | some impTy => if impTy.isUnknown then defaultArgType else depTypeStr impTy structLookup
               | none => defaultArgType
             s!"({letter} : {ty})") |> " ".intercalate
-          s!"  {sanitizeName (depOpBaseName d)} {paramStr} : {retStr}"
+          let binders := depFieldBinders classHooks structLookup d (retType :: argTypes)
+          s!"  {sanitizeName (depOpBaseName d)}{binders} {paramStr} : {retStr}"
       let exportList := depInfo.map (fun (d, _, _, _) => sanitizeName (depOpBaseName d))
         |> " ".intercalate
       s!"/-- External dependencies for {moduleName} extraction (auto-generated from typed TExpr). -/\nclass {depsClassName} where\n{"\n".intercalate fields}\n\nexport {depsClassName} ({exportList})\n\nvariable [{depsClassName}]\n"
@@ -854,6 +909,48 @@ partial def collectLetBindingTypes (sl : String → Option String) :
     collectLetBindingTypes sl e
   | .mk (.ann e) _ => collectLetBindingTypes sl e
   | _ => []
+
+/-- The names bound by a `let` of `t` whose value has the unknown type and no
+    `.ann` mark, other than a parameter shadow `let n := n`. The ascription
+    map is keyed by name, so a type collected for another binding of such a
+    name is not known to hold at this one. -/
+partial def unknownLetNames : TExpr → List String
+  | .mk (.letBind n val body) _ =>
+    let here := match val with
+      | .mk (.var v) _ => if v == n then [] else if val.ty.isUnknown then [n] else []
+      | .mk (.ann _) _ => []
+      | _ => if val.ty.isUnknown then [n] else []
+    here ++ unknownLetNames val ++ unknownLetNames body
+  | t => (tChildren t).flatMap unknownLetNames
+
+/-- The ascriptions of `collectLetBindingTypes` that hold at every binding of
+    their name in `t`: a name with two ascriptions that differ, or with a
+    binding of unknown type (`unknownLetNames`), is dropped. -/
+def consistentLetTypes (t : TExpr) (typeMap : List (String × String)) :
+    List (String × String) :=
+  let unknown := unknownLetNames t
+  typeMap.filter fun (n, ty) =>
+    !unknown.contains n && typeMap.all fun (n', ty') => n' != n || ty' == ty
+
+/-- The surface type of each `let` of `t` whose value has a known type, other than a
+    parameter shadow `let n := n`, with or without an `.ann` mark: a binding of a
+    type that takes no ascription (an integer, a tuple) has its type here and none
+    in `collectLetBindingTypes`. -/
+partial def letBindingTypeStrs (sl : String → Option String) : TExpr → List (String × String)
+  | .mk (.letBind n val body) _ =>
+    let shadow := if let .mk (.var v) _ := val then v == n else false
+    let here := if shadow || val.ty.isUnknown then [] else [(n, val.ty.toLeanTypeStrSurface sl)]
+    here ++ letBindingTypeStrs sl val ++ letBindingTypeStrs sl body
+  | t => (tChildren t).flatMap (letBindingTypeStrs sl)
+
+/-- The let ascriptions printed for the annotated body `t`: those of
+    `consistentLetTypes` whose type is the surface type of every binding of their name
+    (`letBindingTypeStrs`), so that `let len := b.len(); let len := f(len)` ascribes
+    neither binding with the type of the second. -/
+def ascribedLetTypes (sl : String → Option String) (t : TExpr) : List (String × String) :=
+  let bound := letBindingTypeStrs sl t
+  (consistentLetTypes t (collectLetBindingTypes sl t)).filter fun (n, ty) =>
+    bound.all fun (n', ty') => n' != n || ty' == ty
 
 /-- Inject `ImpExpr.typeAscription` wrappers into letBind RHSs in an
     ImpExpr body, using the given name→tyStr map. The renderer
@@ -1062,6 +1159,148 @@ def loopInvDefs (name : String) (tparams : List (String × ImpType))
       s!"def {thm}{pStr} :=\n  fun ({sanitizeName v} : Int) {accS} => " ++
       s!"({toLean φ 0 boolNames}) = true\n")
 
+/-! ## Termination measures
+
+A definition whose recursive calls are all calls of itself is printed as a `def` with a
+`termination_by` measure when one parameter moves toward a bound that is fixed across
+the calls, under the tests of the `if` branches enclosing each call
+(`terminationMeasure?`); the `decreasing_by` proof unfolds the runtime's arithmetic,
+comparisons and slices and closes each goal by `omega`. -/
+
+/-- Whether the name `f` occurs in `e`, as a variable or as the head of a call. -/
+partial def occursName (f : String) : ImpExpr → Bool
+  | .var v => v == f
+  | .app g args => g == f || args.any (occursName f)
+  | .letBind _ v b | .seq v b | .whileFold v b | .whileFoldReturn v b
+  | .whileLoop v b => occursName f v || occursName f b
+  | .lam _ b | .proj b _ | .borrow b | .deref b | .assign _ b | .earlyReturn b
+  | .questionMark b | .cfBreak b | .cfContinue b | .cfBreakContinue b
+  | .typeAscription b _ | .break_ (some b) => occursName f b
+  | .tuple es => es.any (occursName f)
+  | .ifThenElse c t e => occursName f c || occursName f t || occursName f e
+  | .match_ s arms => occursName f s || arms.any (occursName f ·.2)
+  | .forLoop _ lo hi b | .forLoopRev _ lo hi b | .forFold _ lo hi b | .forFoldRev _ lo hi b
+  | .forFoldReturn _ lo hi b | .forFoldRevReturn _ lo hi b =>
+    occursName f lo || occursName f hi || occursName f b
+  | .lit _ | .unitVal | .continue_ | .break_ none => false
+
+/-- The test of an enclosing `if` and the branch taken, `true` for the `then` branch. -/
+abbrev BranchTest := ImpExpr × Bool
+
+/-- The calls of `f` in `e`, each as its argument list and the tests of the enclosing
+    `if` branches. The result is `none` when `e` binds a name of `params`, matches on a
+    parameter, names `f` other than as the head of a call, or calls `f` in a closure, a
+    loop, a sequence or the test of an `if`. -/
+partial def selfCalls (f : String) (params : List String) (tests : List BranchTest) :
+    ImpExpr → Option (List (List ImpExpr × List BranchTest))
+  | .app g args => do
+    let inner ← args.foldlM (fun acc a => return acc ++ (← selfCalls f params tests a)) []
+    return (if g == f then [(args, tests)] else []) ++ inner
+  | .letBind n v b =>
+    if params.contains n then none
+    else return (← selfCalls f params tests v) ++ (← selfCalls f params tests b)
+  | .ifThenElse c t e =>
+    if occursName f c then none
+    else return (← selfCalls f params ((c, true) :: tests) t) ++
+      (← selfCalls f params ((c, false) :: tests) e)
+  | .match_ s arms =>
+    let onParam := match s with
+      | .var v | .typeAscription (.var v) _ => params.contains v
+      | _ => false
+    if onParam || arms.any (fun (p, _) => (patBinders p).any params.contains) then none
+    else do
+      let a ← arms.foldlM (fun acc (_, b) => return acc ++ (← selfCalls f params tests b)) []
+      return (← selfCalls f params tests s) ++ a
+  | .tuple es => es.foldlM (fun acc a => return acc ++ (← selfCalls f params tests a)) []
+  | .proj e _ | .typeAscription e _ => selfCalls f params tests e
+  | e => if occursName f e then none else some []
+
+/-- Whether `e` prints as the application of `head` to `args`. -/
+def printsAs (e : ImpExpr) (head : String) (args : List ImpExpr) : Bool :=
+  toLean e 0 == head ++ String.join (args.map fun a => " " ++ parensIf (toLean a 0) (!isAtom a))
+
+/-- The comparisons a test establishes, as `(a, b, strict)` for `a < b` (`strict`) or
+    `a ≤ b`: from a conjunction that holds, a disjunction that fails, a negation, and
+    the four orders of the runtime. -/
+partial def testComparisons : BranchTest → List (ImpExpr × ImpExpr × Bool)
+  | (.typeAscription c _, pos) => testComparisons (c, pos)
+  | (e@(.app _ [a]), pos) =>
+    if printsAs e "Hax.bnot" [a] then testComparisons (a, !pos) else []
+  | (e@(.app g [a, b]), pos) =>
+    let h := runtimeName g
+    if !printsAs e h [a, b] then [] else
+    match h, pos with
+    | "Hax.band", true => testComparisons (a, true) ++ testComparisons (b, true)
+    | "Hax.bor", false => testComparisons (a, false) ++ testComparisons (b, false)
+    | "Hax.lt", true | "Hax.ge", false => [(a, b, true)]
+    | "Hax.lt", false | "Hax.ge", true => [(b, a, false)]
+    | "Hax.gt", true | "Hax.le", false => [(b, a, true)]
+    | "Hax.gt", false | "Hax.le", true => [(a, b, false)]
+    | _, _ => []
+  | _ => []
+
+/-- The value of an integer literal `(c : Int)`. -/
+def intLit? : ImpExpr → Option Int
+  | .lit (.int c) => some c
+  | _ => none
+
+/-- Whether the comparisons `cs` give `0 < e`: a literal `a < e` with `0 ≤ a`, or
+    `a ≤ e` with `1 ≤ a`. -/
+def givesPos (cs : List (ImpExpr × ImpExpr × Bool)) (e : ImpExpr) : Bool :=
+  cs.any fun (x, y, strict) => toLean y 0 == toLean e 0 &&
+    (intLit? x).any fun a => if strict then 0 ≤ a else 1 ≤ a
+
+/-- The `termination_by` measure of the definition `f` with parameters `params` and body
+    `body`, when every recursive call of `f` is in the body and one parameter moves
+    along every call: an index `i` passed as `i + c` (`c` a positive literal) under a
+    test giving `i < n`, measured by `(n - i).toNat`, where `n` names only parameters
+    passed unchanged; a count `i` passed as `i - c` under a test giving `0 < i`,
+    measured by `i.toNat`; or an array `a` passed as `a[c..h]` or `a[c..]` under a
+    test giving `0 < a.len()`, measured by `a.size`. -/
+def terminationMeasure? (f : String) (params : List String) (body : ImpExpr) :
+    Option String := do
+  let calls ← selfCalls f params [] body
+  if calls.isEmpty || calls.any (·.1.length != params.length) then none
+  let cmps := calls.map fun (_, ts) => ts.flatMap testComparisons
+  let argsAt (k : Nat) : List ImpExpr := calls.map fun (args, _) => args.getD k .unitVal
+  let unchanged (q : String) : Bool := match params.idxOf? q with
+    | some k => (argsAt k).all (toLean · 0 == toLean (.var q) 0)
+    | none => false
+  let fixed (n : ImpExpr) : Bool :=
+    !(toLean n 0).contains '\n' && !occursName f n &&
+      (collectFreeVars [] n).all unchanged
+  let stepOf (head : String) (p : String) (a : ImpExpr) : Bool := match a with
+    | .app _ [x, c] => printsAs a head [x, c] && toLean x 0 == toLean (.var p) 0 &&
+        (intLit? c).any (0 < ·)
+    | _ => false
+  let suffixOf (p : String) (a : ImpExpr) : Bool := match a with
+    | .app "index" [.var q, .app "Range" [lo, _]] =>
+      q == p && (intLit? lo).any (0 < ·) && (toLean a 0).startsWith "Hax.slice_range "
+    | .app "index" [.var q, .app "RangeFrom" [lo]] =>
+      q == p && (intLit? lo).any (0 < ·) && (toLean a 0).startsWith "Hax.slice_from "
+    | _ => false
+  params.zipIdx.findSome? fun (p, k) =>
+    let pv := toLean (.var p) 0
+    if pv != sanitizeName p then none
+    else if (argsAt k).all (stepOf "Hax.add" p) then
+      let bounds := (cmps.headD []).filterMap fun (x, n, strict) =>
+        if strict && toLean x 0 == pv && fixed n && !(collectFreeVars [] n).contains p
+        then some n else none
+      bounds.findSome? fun n =>
+        if cmps.all (·.any fun (x, m, s) => s && toLean x 0 == pv && toLean m 0 == toLean n 0)
+        then some s!"({toLean n 0} - {pv}).toNat" else none
+    else if (argsAt k).all (stepOf "Hax.sub" p) && cmps.all (givesPos · (.var p)) then
+      some s!"{pv}.toNat"
+    else if (argsAt k).all (suffixOf p) && cmps.all (givesPos · (.app "len" [.var p])) then
+      some s!"{pv}.size"
+    else none
+
+/-- The `decreasing_by` proof of a measure of `terminationMeasure?`. -/
+def measureDecreasingBy : String :=
+  "decreasing_by\n" ++
+  "  all_goals grind [Hax.add, Hax.sub, Hax.lt, Hax.le, Hax.gt, Hax.ge, Hax.band, Hax.bor,\n" ++
+  "    Hax.bnot, Hax.array_len, Hax.slice_range, Hax.slice_from, Array.size_extract]\n"
+
 /-! ## Typed Definition Generator -/
 
 /-- Generate a Lean 4 definition using types from the raw TExpr for parameter
@@ -1070,14 +1309,19 @@ def loopInvDefs (name : String) (tparams : List (String × ImpType))
     `pipelinedBody` is the post-pipeline ImpExpr (for rendering).
     `monadic`, the monadic functions of the crate when this one is among them, renders
     the body as a `RustM` `do` block (`MonadicEmit.renderBody`) and the return type,
-    when annotated, as `RustM` of it. -/
+    when annotated, as `RustM` of it. A non-monadic `recursive` definition is
+    annotated with its return type also when that is `Int`, and is a
+    `partial def` when the annotation is printed, except that a `selfRecursive` one
+    (on no cycle of the call graph other than its calls of itself) with a measure of
+    `terminationMeasure?` is a `def` with that `termination_by` measure. -/
 def toLeanDefTyped (name : String) (rawTe : TExpr) (pipelinedBody : ImpExpr)
     (structLookup : String → Option String := fun _ => none)
     (structMeta : StructMeta := [])
     (allFnTypes : List (String × HaxAdapter.FnTypeInfo) := [])
     (boolNames : List String := [])
     (mutWriteRets : List (String × List String × Bool) := [])
-    (monadic : Option (List String) := none) : String :=
+    (monadic : Option (List String) := none) (recursive : Bool := false)
+    (selfRecursive : Bool := false) : String :=
   let (tparams, rawBody) := extractTParams rawTe
   -- Use the pipelined body, but strip leading param bindings (same as extractParams on ImpExpr)
   let rec stripParamBindings : ImpExpr → ImpExpr
@@ -1089,7 +1333,7 @@ def toLeanDefTyped (name : String) (rawTe : TExpr) (pipelinedBody : ImpExpr)
   -- denotation-preserving (see `Hax/TPhase/AnnotateLets.lean`); this
   -- module only translates its decisions into ImpExpr injections.
   let annotatedRawTe := tAnnotateLetBindings rawTe
-  let letTypes := collectLetBindingTypes structLookup annotatedRawTe
+  let letTypes := ascribedLetTypes structLookup annotatedRawTe
   let body := stripParamBindings (injectLetTypeAnnotations letTypes pipelinedBody)
   -- Return-type annotation: rawBody.ty is the function's return type per
   -- hax JSON. Emit `: T` after the param list when known AND non-trivial
@@ -1162,7 +1406,7 @@ def toLeanDefTyped (name : String) (rawTe : TExpr) (pipelinedBody : ImpExpr)
       if !allParamsTyped || strs.isEmpty || strs.any (·.isNone) then ""
       else s!" : {" × ".intercalate (strs.filterMap id)}"
     | none =>
-      if ty.isUnknown || s == "Int" || s == "Unit" || !allParamsTyped then ""
+      if ty.isUnknown || (s == "Int" && !recursive) || s == "Unit" || !allParamsTyped then ""
       else s!" : {s}"
   let paramStr := if tparams.isEmpty then ""
     else " " ++ " ".intercalate (tparams.map fun (p, ty) =>
@@ -1178,7 +1422,16 @@ def toLeanDefTyped (name : String) (rawTe : TExpr) (pipelinedBody : ImpExpr)
   match monadic with
   | none =>
     let bodyStr := toLean body 1 boolNames
-    s!"def {sanitizeName name}{paramStr}{retTyStr} :=\n{bodyStr}\n"
+    let measure? := if recursive && selfRecursive && !retTyStr.isEmpty then
+        terminationMeasure? name (tparams.map (·.1)) body
+      else none
+    match measure? with
+    | some m =>
+      s!"def {sanitizeName name}{paramStr}{retTyStr} :=\n{bodyStr}\ntermination_by {m}\n" ++
+        measureDecreasingBy
+    | none =>
+      let kw := if recursive && !retTyStr.isEmpty then "partial def" else "def"
+      s!"{kw} {sanitizeName name}{paramStr}{retTyStr} :=\n{bodyStr}\n"
   | some cl =>
     -- A monadic definition returns `RustM` of the surface return type; without a
     -- return-type annotation, the `do` block's monad comes from its last element.
@@ -1310,6 +1563,32 @@ partial def rewriteNewFromStructMap (sname : String) (fields : List (String × S
 
 /-! ## Full Typed Certified File Generator -/
 
+/-- Whether a panic of type `ty` stands where a value is expected: `ty` is neither
+    unit, the empty tuple nor unknown. Such a panic is the tail of a branch or of a
+    function of that type (`unimplemented!(..);` in an `else` branch). -/
+def panicHasValueType (ty : ImpType) : Bool :=
+  match ty with
+  | .unit | .unknown => false
+  | .tuple elems => !elems.isEmpty
+  | .bool | .int | .uint _ | .sint _ | .str | .option _ | .result _ _ | .controlFlow _ _
+  | .adt _ _ | .fn _ _ | .ref _ _ | .slice _ | .array _ _ | .typeVar _ => true
+
+/-- The renderer marker and the receiver of a call `f args` of `unwrap` (one
+    argument) or `expect` (the receiver and a message) whose receiver has an
+    `Option` type (`::unwrapOption`) or a `Result` type (`::unwrapResult`), possibly
+    behind a reference; `none` for any other call. The adapter reads `core`'s
+    `Option<T>` and `Result<T, E>` as the ADTs `Option` and `Result`
+    (`HaxAdapter.tryOperandOf?` reads both forms), so these count as the
+    `Option` and `Result` types. -/
+def unwrapMarker? (f : String) (args : List TExpr) : Option (String × TExpr) := do
+  let recv ← match f, args with
+    | "unwrap", [r] | "expect", [r, _] => some r
+    | _, _ => none
+  match recv.ty.pointee with
+  | .option _ | .adt "Option" _ => pure ("::unwrapOption", recv)
+  | .result _ _ | .adt "Result" _ => pure ("::unwrapResult", recv)
+  | _ => none
+
 /-- TCB pre-process: rewrite `.namedProj T x` to `.app "::namedProj::T" [x]`
     so the renderer can recognize newtype `.0` projections via the
     function-name marker after erasure. This is the bridge between the
@@ -1325,11 +1604,22 @@ partial def rewriteNewFromStructMap (sname : String) (fields : List (String × S
     destructuring chain, so `toLean`'s untyped `.proj` fallback (which
     prints an unknown identifier for any component past `0`) is only
     reached when the receiver's tuple arity truly cannot be recovered
-    from the hax-provided type. -/
+    from the hax-provided type. A projection of component `0` of a one-tuple is
+    its receiver, which the renderer prints as the one component.
+
+    A panic whose type is a value type (`panicHasValueType`) is rewritten to the
+    marker `::diverge`, which the renderer prints as `default`. A call of `unwrap`
+    or `expect` on an `Option` or a `Result` (`unwrapMarker?`) is rewritten to its
+    marker on the receiver, which the renderer prints as a core term polymorphic
+    in the payload, so that it is no `Deps` field of one type. -/
 partial def markNamedProj : TExpr → TExpr
   | .mk (.namedProj tname e) ty =>
     .mk (.app s!"::namedProj::{tname}" [markNamedProj e]) ty
-  | .mk (.app f args) ty => .mk (.app f (args.map markNamedProj)) ty
+  | .mk (.app f args) ty =>
+    if f == "panic" && panicHasValueType ty then .mk (.app "::diverge" []) ty
+    else if let some (m, recv) := unwrapMarker? f args then
+      .mk (.app m [markNamedProj recv]) ty
+    else .mk (.app f (args.map markNamedProj)) ty
   | .mk (.letBind n v b) ty => .mk (.letBind n (markNamedProj v) (markNamedProj b)) ty
   | .mk (.tuple es) ty => .mk (.tuple (es.map markNamedProj)) ty
   | .mk (.proj e i) ty =>
@@ -1337,6 +1627,7 @@ partial def markNamedProj : TExpr → TExpr
     match e'.ty.pointee with
     | .tuple elems =>
       if elems.length ≥ 2 then .mk (.app s!"::proj::{projPath i elems.length}" [e']) ty
+      else if elems.length == 1 && i == 0 then e'
       else .mk (.proj e' i) ty
     | _ => .mk (.proj e' i) ty
   | .mk (.ifThenElse c t e) ty =>
@@ -2348,6 +2639,11 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
   let axiomsBlock := if allOpaque.isEmpty then ""
     else "/-- Opaque types extracted from hax JSON. Concrete instances are\n    provided by the protocol's bridge-adapter at the CatCrypt surface. -/\n"
       ++ "\n".intercalate (allOpaque.map fun n => s!"axiom {n} : Type") ++ "\n\n"
+      ++ "-- An element of each opaque type, so that a function generic over\n"
+      ++ "-- `[Inhabited T]` applies at it.\n"
+      ++ String.join (allOpaque.map fun n =>
+        s!"axiom {n}.inhabitant : {n}\ninstance : Inhabited {n} := ⟨{n}.inhabitant⟩\n")
+      ++ "\n"
   -- `pub type X = T` aliases emitted as `abbrev X := T`. Hax resolves
   -- aliases at field-use sites, so these are top-level human-readable
   -- bindings rather than affecting downstream struct field types.
@@ -2375,6 +2671,8 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
   -- `inductive T : Type where ...` gives pattern matches
   -- `match x with | .Variant => ...` real constructors to resolve, where
   -- `axiom T : Type` would leave them unresolved.
+  let compared := comparedAdts allTCallsAxiom (classHooks.genericFns.map (·.name))
+    enumMeta structMeta
   let enumDecls : List (String × Nat × String × List String) :=
       enumMeta.map fun ei =>
         -- Render `| Name : T1 → T2 → ... → MyEnum` for payload variants.
@@ -2397,10 +2695,20 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
         -- so an enum over one cannot derive them either.
         let hasOpaquePayload := ei.variants.any fun v =>
           v.payload.any fun ty => allOpaque.contains (renderPayload ty)
-        let derivingClause := if hasOpaquePayload then "" else "\n  deriving Inhabited, BEq"
+        -- `BEq` is derived for the enums a body compares (`comparedAdts`); for a
+        -- payload of a large product type its derivation exhausts instance search.
+        let derivingClause := if hasOpaquePayload then ""
+          else if compared.contains ei.name then "\n  deriving Inhabited, BEq"
+          else "\n  deriving Inhabited"
         let refs := (ei.variants.flatMap fun v =>
           v.payload.flatMap fun ty => typeStrTokens (renderPayload ty)).eraseDups
-        (ei.name, 0, s!"inductive {ei.name} : Type where\n{variants}{derivingClause}", refs)
+        -- A field-less enum with known discriminants carries `E.discriminant`, the
+        -- function the adapter applies at an `as` cast of an `E`.
+        let discrDef := match ei.discriminantDef? with
+          | some d => "\n\n" ++ d
+          | none => ""
+        (ei.name, 0,
+          s!"inductive {ei.name} : Type where\n{variants}{derivingClause}{discrDef}", refs)
   -- Newtype preamble: emit the alias `abbrev <T> := <Inner>`, the
   -- definitional unwrap `def «<T>.0» x := x`, and the definitional
   -- constructor wrap `def «<T>.mk» x := x` (the inverse of `«<T>.0»`) per
@@ -2481,6 +2789,41 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
     else MonadicEmit.recursiveFns (defs.map fun (n, e) =>
         (n, ((collectAppCalls e).map (·.1) ++ collectFreeVars [n] e).filter definedNames.contains))
       monadicFns
+  -- A non-monadic definition on a cycle of the call graph is a `partial def` when no
+  -- parameter has the type of an enum with a payload, the one case in which a
+  -- structural recursion may be evident, and its result names no opaque type,
+  -- which would carry no `Inhabited` instance. A newtype is an `abbrev` of its inner
+  -- type (`newtypeRenamed`), not opaque, when its inner type names no opaque type
+  -- (`inhabitedNewtype`). The file-wide rule of `needsPartial` takes precedence.
+  let payloadEnums :=
+    (enumMeta.filter fun ei => ei.variants.any (!·.payload.isEmpty)).map (·.name)
+  let rec inhabitedNewtype : Nat → String → Bool
+    | 0, _ => false
+    | k + 1, a => (newtypes.find? (·.1 == a)).any fun (_, inner) =>
+        (inner.collectOpaqueAdtNames baseStructLookup).all (inhabitedNewtype k)
+  let recursiveSurface : List String :=
+    if needsPartial then []
+    else
+      let cands := (MonadicEmit.recursiveFns (defs.map fun (n, e) =>
+          (n, ((collectAppCalls e).map (·.1) ++ collectFreeVars [n] e).filter
+            definedNames.contains)) (defs.map (·.1))).filter (!monadicFns.contains ·)
+      cands.filter fun n =>
+        match fnTypes.find? (·.1 == n) with
+        | some (_, ti) =>
+          (ti.retType.collectOpaqueAdtNames baseStructLookup).all
+              (inhabitedNewtype newtypes.length) &&
+            !ti.paramTypes.any fun (_, ty) =>
+              if let .adt a _ := TQualifyProjections.unwrapRefs ty then
+                payloadEnums.contains a
+              else false
+        | none => false
+  -- A function whose every cycle of the call graph is a call of itself: without its
+  -- calls of itself it lies on no cycle.
+  let callEdges : List (String × List String) := defs.map fun (n, e) =>
+    (n, ((collectAppCalls e).map (·.1) ++ collectFreeVars [n] e).filter definedNames.contains)
+  let selfRecursive (n : String) : Bool :=
+    !(MonadicEmit.recursiveFns (callEdges.map fun (m, gs) =>
+      (m, if m == n then gs.filter (· != n) else gs)) [n]).contains n
   let surfaceDefs : List (String × String) := defs.map fun (n, e0) =>
     -- A call of a static trait method names its class and self type
     -- (`ClassHooks.staticCallHeads`); a refused function keeps its calls, and
@@ -2511,8 +2854,15 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
     let surfaceDef := match rawTdefs.find? (·.1 == n) with
       | some (_, rawTe) => toLeanDefTyped n rawTe e (structLookup := structLookup) (structMeta := structMeta) (allFnTypes := fnTypes) (boolNames := boolNames) (mutWriteRets := mutWriteRets)
           (monadic := if monadicFns.contains n then some monadicFns else none)
+          (recursive := recursiveSurface.contains n) (selfRecursive := selfRecursive n)
       | none => toLeanDef n e (fnTypeInfo := fnTi) (structLookup := structLookup) (structMeta := structMeta) (allFnTypes := fnTypes)
+    -- `addBinders` reads the `def <name>` prefix.
+    let partialPfx := "partial "
+    let isPartialDef := surfaceDef.startsWith (partialPfx ++ "def ")
+    let surfaceDef := if isPartialDef then (surfaceDef.drop partialPfx.length).toString
+      else surfaceDef
     let surfaceDef := classHooks.addBinders n surfaceDef
+    let surfaceDef := if isPartialDef then partialPfx ++ surfaceDef else surfaceDef
     let surfaceDef := if needsPartial then surfaceDef.replace "def " "partial def " else surfaceDef
     -- A monadic definition on a cycle of the call graph is a fixpoint in the order of
     -- `RustM`.
@@ -2549,7 +2899,27 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
       let insts := if !classHooks.enabled then ""
         else "\n".intercalate (classHooks.instances.map (classHooks.renderInstance structLookup))
           ++ "\n"
-      (surfaceDefs.map (·.2), "mutual\n\n", "end\n\n" ++ insts)
+      -- A `mutual` block holds either `partial` definitions only or none.
+      let anyPartial := surfaceDefs.any fun (_, t) => t.startsWith "partial def "
+      let partialize (ts : List String) : List String :=
+        if ts.any (·.startsWith "partial def ") then
+          ts.map fun t => if t.startsWith "def " then "partial " ++ t else t
+        else ts
+      if anyPartial && !needsPartial then
+        -- With a `partial` definition, each strongly connected component of the
+        -- call graph is emitted in dependency order (`ClassHooks.orderGroups`): a
+        -- definition on no cycle is an ordinary `def`, and a cycle of several
+        -- definitions is a `mutual` block of its own.
+        let hooks : ClassEmit.ClassHooks := if classHooks.enabled then classHooks else {}
+        let groups := hooks.orderGroups structLookup ((defs.zip surfaceDefs).map
+          fun ((n, e), (_, t)) => (n, t, (collectAppCalls e).map (·.1) ++ collectFreeVars [n] e))
+        let texts := groups.map fun g =>
+          match g with
+          | [t] => t
+          | _ => "mutual\n\n" ++ "\n".intercalate (partialize g) ++ "\nend\n"
+        (texts, "", "")
+      else
+        (partialize (surfaceDefs.map (·.2)), "mutual\n\n", "end\n\n" ++ insts)
   -- Under `--emit-monadic` the file imports the guarded operations and names `RustM`.
   let monadicImport := if emitMonadic then "import HaxLean.RuntimeM\n" else ""
   let monadicOpen := if emitMonadic then "open Aeneas.Std (RustM)\n" else ""
@@ -2562,7 +2932,7 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
     | none => ""
   let monadicImport := if rangeText.isEmpty then monadicImport
     else monadicImport ++ "import HaxLean.Range.Heads\n"
-  let header := s!"/-\n  Auto-generated by haxpipeT --emit-certified (typed extraction pipeline)\n  Surface code + ImpExpr and TExpr literals for agreement proofs.\n-/\nimport HaxLean.Runtime\nimport HaxLean.AST\nimport HaxLean.TExpr\nimport HaxLean.Semantics\nimport HaxLean.Secrecy\n{monadicImport}{lowCTImports}\n{moduleDoc}\nset_option linter.unusedVariables false\nset_option maxRecDepth 2048\n\nnamespace {moduleName}\n\nopen Hax\n{monadicOpen}{lowCTOpens}\n-- All emitted functions are `noncomputable`: extracted bodies may\n-- depend on Runtime axioms (sha256, bridgeCast, ...) which the Lean\n-- code generator rejects. Verification doesn't require execution.\nnoncomputable section\n\n{axiomsBlock}{unitStructBlock structMeta (classHooks.genericStructs.map (·.1))}{typeDeclBlock}{classPreamble}{preamble}\n{opaqueVariantBlock}{typeAliasBlock}{texprTyBlock}{mutualOpen}"
+  let header := s!"/-\n  Auto-generated by haxpipeT --emit-certified (typed extraction pipeline)\n  Surface code + ImpExpr and TExpr literals for agreement proofs.\n-/\nimport HaxLean.Runtime\nimport HaxLean.AST\nimport HaxLean.TExpr\nimport HaxLean.Semantics\nimport HaxLean.Secrecy\n{monadicImport}{lowCTImports}\n{moduleDoc}\nset_option autoImplicit false\nset_option linter.unusedVariables false\nset_option maxRecDepth 2048\n\nnamespace {moduleName}\n\nopen Hax\n{monadicOpen}{lowCTOpens}\n-- All emitted functions are `noncomputable`: extracted bodies may\n-- depend on Runtime axioms (sha256, bridgeCast, ...) which the Lean\n-- code generator rejects. Verification doesn't require execution.\nnoncomputable section\n\n{axiomsBlock}{unitStructBlock structMeta (classHooks.genericStructs.map (·.1))}{typeDeclBlock}{classPreamble}{preamble}\n{opaqueVariantBlock}{typeAliasBlock}{texprTyBlock}{mutualOpen}"
   let body := "\n".intercalate bodyParts
   let impExprs := "\n".intercalate (literalDefs.map fun (n, e) =>
     let impExprDef := toLeanImpExprDef n e
