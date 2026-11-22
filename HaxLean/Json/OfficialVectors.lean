@@ -7,6 +7,7 @@ Authors: CatCrypt Contributors
 module
 
 public import HaxLean.Json.Adapter
+public meta import HaxLean.Json.Adapter
 
 
 @[expose] public section

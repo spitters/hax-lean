@@ -7,7 +7,9 @@ Authors: CatCrypt Contributors
 module
 
 public import HaxLean.Json.Lexer
+public meta import HaxLean.Json.Lexer
 public import HaxLean.Json.Parser
+public meta import HaxLean.Json.Parser
 
 
 @[expose] public section
@@ -134,11 +136,7 @@ theorem join_toList_foldl (ss : List String) : ∀ acc : String,
 
 theorem serialize_toList (ts : List JsonToken) :
     (String.join (ts.map JsonToken.serialize)).toList = ts.flatMap serTokChars := by
-  have h := join_toList_foldl (ts.map JsonToken.serialize) ""
-  simp only [String.join]
-  rw [h]
-  simp only [String.toList]
-  rw [List.flatMap_map]
+  rw [String.toList_join, List.flatMap_map]
   rfl
 
 /-- The tokenizer re-lexes the char stream of a list of non-payload tokens
