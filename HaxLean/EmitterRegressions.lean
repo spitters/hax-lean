@@ -4619,7 +4619,8 @@ Two definitions with one emitted name are refused (`HaxAdapter.distinctDefNames`
 `impl` on a scalar self type is named by that type (`HaxAdapter.selfTyShortName?`); two
 constants of one short name are qualified by their parents (`HaxAdapter.fnNameCollisions`).
 A const generic parameter of a function is its first explicit parameter, and a call of a
-free function passes its const generic arguments there. An indirect call, a call of
+free function or of a trait method passes its const generic arguments there; a trait method
+that stays a `Deps` field takes them as its first arguments. An indirect call, a call of
 another callee with a const generic argument, a const generic parameter the function does
 not declare, a struct expression with default field values, a reference type of an unread
 shape and an `unsafe` block are refused. After the pipeline, a fold accumulator bound
@@ -4753,6 +4754,28 @@ def constGenCallJ (gas : List Json) : Json :=
 -- `f::<4>(x)` is `f 4 x`, and `f::<N>(x)` in a function generic over `N` is `f N x`.
 #guard tParse (constGenCallJ [constLitArgJ 4]) == some (.app "f" [.lit (.int 4), .var "x"])
 #guard tParse (constGenCallJ [constRefArgJ "N"]) == some (.app "f" [.var "N", .var "x"])
+
+/-- A call of the method `secret_index` of the trait `k::D`, called through a trait bound,
+    with the generic arguments `gas` on `x`. -/
+def constGenTraitCallJ (gas : List Json) : Json :=
+  nodeJ u32J (Json.mkObj [("Call", Json.mkObj [
+    ("fun", nodeJ (tyJ (Json.str "Never")) (Json.mkObj [("GlobalName", Json.mkObj [
+      ("item", Json.mkObj [("value", Json.mkObj [
+        ("def_id", Json.mkObj [("contents", Json.mkObj [("value", Json.mkObj [
+          ("krate", Json.str "k"), ("kind", Json.str "AssocFn"),
+          ("path", Json.arr #[defIdSeg "TypeNs" "D", defIdSeg "ValueNs" "secret_index"]),
+          ("parent", Json.mkObj [("contents", Json.mkObj [("value", Json.mkObj [
+            ("kind", Json.str "Trait")])])])])])]),
+        ("generic_args", Json.arr gas.toArray),
+        ("in_trait", Json.mkObj [("impl", Json.mkObj [("LocalBound", Json.mkObj [])])])])])])])),
+    ("args", Json.arr #[varJ u32J "x"])])])
+
+-- `D::secret_index::<4>(x)` is the `Deps` field call `secret_index 4 x`, and
+-- `D::secret_index::<N>(x)` in a function generic over `N` is `secret_index N x`.
+#guard tParse (constGenTraitCallJ [constLitArgJ 4]) ==
+  some (.app "secret_index" [.lit (.int 4), .var "x"])
+#guard tParse (constGenTraitCallJ [constRefArgJ "N"]) ==
+  some (.app "secret_index" [.var "N", .var "x"])
 
 /-- `fn f<const N: usize>(x: u32) -> u32 { N }`. -/
 def constGenFnJ : Json :=

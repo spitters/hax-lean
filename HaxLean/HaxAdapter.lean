@@ -4495,10 +4495,15 @@ def fnConstGenericParams (j fnData : Json) : List String :=
     (p.getObjVal? "name" >>= (·.getObjVal? "Plain") >>= (·.getObjValAs? String "name")).toOption
 
 /-- The const generic arguments of a call whose callee `funJ` is a free function (a
-    `GlobalName` whose `def_id` has kind `Fn`), in order, each a literal `usize` or the
+    `GlobalName` whose `def_id` has kind `Fn`) or a method declared by a trait (kind
+    `AssocFn` under a parent of kind `Trait`), in order, each a literal `usize` or the
     variable of a const generic parameter of the caller (`ConstRef`); the explicit
     arguments the callee takes before its value parameters (`fnConstGenericParams`).
-    `none` when the callee is not a free function or an argument is neither form. -/
+    The `generic_args` of a trait method are its own; those of its trait are under
+    `in_trait`. A trait method resolved to a trait `impl` of the crate names a definition
+    that takes the method's const generic parameters first, and one that stays a `Deps`
+    field is typed by its calls, so the field takes them first too.
+    `none` for any other callee or when an argument is neither form. -/
 def callConstGenericArgs? (funJ : Json) : Option (List TExpr) := do
   let gn ← ((decoratedContents funJ).getObjVal? "GlobalName").toOption
   let item ← (gn.getObjVal? "item").toOption
@@ -4507,7 +4512,10 @@ def callConstGenericArgs? (funJ : Json) : Option (List TExpr) := do
   let inner := match d.getObjVal? "contents" with
     | .ok c => (c.getObjVal? "value").toOption.getD c
     | _ => d
-  guard ((inner.getObjValAs? String "kind").toOption == some "Fn")
+  let kind := (inner.getObjValAs? String "kind").toOption
+  let parentKind := (inner.getObjVal? "parent" >>= (·.getObjVal? "contents") >>=
+    (·.getObjVal? "value") >>= (·.getObjValAs? String "kind")).toOption
+  guard (kind == some "Fn" || (kind == some "AssocFn" && parentKind == some "Trait"))
   let gas := ((v.getObjValAs? (Array Json) "generic_args").toOption).getD #[]
   gas.toList.filterMap (fun ga => (ga.getObjVal? "Const").toOption) |>.mapM fun c =>
     match extractConstLen c with
@@ -4863,10 +4871,11 @@ where
       -- of the crate takes its modulus-tagged head (`fieldTaggedHead?`).
       if let some h := fieldTaggedHead? funJ args.length implMap then
         return .app h args
-      -- The const generic arguments of a free function outside `core`, `std` and
-      -- `alloc` (`f::<4>(x)`) are its first explicit arguments (`f 4 x`), as the
-      -- definition takes them (`fnConstGenericParams`); any other callee with a const
-      -- generic argument is refused.
+      -- The const generic arguments of a free function or trait method outside `core`,
+      -- `std` and `alloc` (`f::<4>(x)`, `D::m::<N>(x)`) are its first explicit arguments
+      -- (`f 4 x`, `m N x`), as the definition or the `Deps` field takes them
+      -- (`callConstGenericArgs?`); any other callee with a const generic argument is
+      -- refused.
       let args ← if callHasConstGenericArg funJ && !builtinKrates.contains (callKrate funJ)
         then match callConstGenericArgs? funJ with
           | some cs => pure (cs ++ args)
