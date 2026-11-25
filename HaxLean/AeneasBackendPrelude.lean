@@ -14,18 +14,18 @@ public meta import Lean.Elab.Command
 # A prelude for the Aeneas Lean backend over the vendored Aeneas `Std` model
 
 The Aeneas Lean backend prints code against the package `Aeneas`. This module gives the
-names that output uses beyond the vendored `Aeneas.Std` (`HaxLean/Rust`, Aeneas commit
+names that output uses beyond the vendored `HaxLean.Aeneas.Std` (`HaxLean/Rust`, Aeneas commit
 `6852e647`), so a backend file elaborates with `import Aeneas` replaced by
 `import HaxLean.AeneasBackendPrelude`:
 
-* `Result` is `Aeneas.Std.RustM`, with `Result.ok`, `Result.fail`, `Result.div`;
+* `Result` is `HaxLean.Aeneas.Std.RustM`, with `Result.ok`, `Result.fail`, `Result.div`;
 * `core.iter.range.Step`, `core.iter.range.StepUsize`, `core.iter.range.StepU8` to
   `core.iter.range.StepU64` and `core.iter.range.IteratorRange.next`, the iteration of
   `start..end`;
 * the simp attributes `global_simps`, `rust_loop_body` and `rust_loop`, which the backend
   places on its definitions;
 * the command `open N hiding namespace a b` and the `CoreModels.core` names the output of
-  the hax 0.4.2 Lean backend (Aeneas `build-183e4f0`) uses beside `Aeneas.Std`: `Option`
+  the hax 0.4.2 Lean backend (Aeneas `build-183e4f0`) uses beside `HaxLean.Aeneas.Std`: `Option`
   with `Some` and `None`, `ops.range.Range`, `iter.range.Step`,
   `Usize.Insts.CoreIterRangeStep`, `Range::next`, and `wrapping_add`, `wrapping_sub`,
   `wrapping_mul` on unsigned scalars in `RustM`. A file of that output elaborates with
@@ -44,11 +44,34 @@ register_simp_attr global_simps
 register_simp_attr rust_loop_body
 register_simp_attr rust_loop
 
+open Lean Elab Command in
+/-- `alias_namespace A => B`: each public declaration `B.n` gets the alias `A.n`, and each
+namespace above such an alias is registered, so that `A.n`, `open A.m` and `open A.m (n)` resolve
+to the declarations under `B`. The aliases are visible to the importers of the module that runs
+the command. A module that extends the prelude under `B` runs the command again at its end; an
+existing alias is not added twice. -/
+elab "alias_namespace " a:ident " => " b:ident : command => do
+  let src := b.getId
+  let tgt := a.getId
+  let env ← getEnv
+  let mut names : Array Name := #[]
+  for (n, _) in env.constants.toList do
+    if src.isPrefixOf n && !n.isInternal && !isPrivateName n then
+      names := names.push n
+  for n in names do
+    let n' := n.replacePrefix src tgt
+    unless (getAliases env n' false).contains n do
+      modifyEnv fun e => addAlias e n' n
+    let mut ns := n'.getPrefix
+    while !ns.isAnonymous do
+      modifyEnv fun e => e.registerNamespace ns
+      ns := ns.getPrefix
+
 @[expose] public section
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 /-- The result type of the Aeneas backend output. -/
 abbrev Result := RustM
@@ -108,7 +131,7 @@ def core.iter.range.IteratorRange.next {A : Type} (StepInst : core.iter.range.St
     | some n => .ok (some range.start, { range with start := n })
   else .ok (none, range)
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std
 
 namespace CoreModels.Command
 
@@ -138,12 +161,12 @@ end CoreModels.Command
 /-! ## The `CoreModels.core` names of the Aeneas backend output
 
 The hax Lean library `CoreModels` gives the `core` items the backend output calls, under
-`CoreModels.core`; the output opens `Aeneas.Std` without its `core` namespace. The names
-below are those items over the vendored `Aeneas.Std` model. -/
+`CoreModels.core`; the output opens `HaxLean.Aeneas.Std` without its `core` namespace. The names
+below are those items over the vendored `HaxLean.Aeneas.Std` model. -/
 
 namespace CoreModels.core
 
-open Aeneas.Std Aeneas.Std.ScalarElab
+open HaxLean.Aeneas.Std HaxLean.Aeneas.Std.ScalarElab
 
 namespace option
 
@@ -159,67 +182,67 @@ abbrev Option := _root_.Option
 end option
 
 /-- `core::ops::range::Range`: the vendored `Range`. -/
-abbrev ops.range.Range := Aeneas.Std.core.ops.range.Range
+abbrev ops.range.Range := HaxLean.Aeneas.Std.core.ops.range.Range
 
 /-- `core::iter::range::Step`: the comparison and `forward_checked`. -/
-abbrev iter.range.Step := Aeneas.Std.core.iter.range.Step
+abbrev iter.range.Step := HaxLean.Aeneas.Std.core.iter.range.Step
 
 /-- `Step` on `usize`. -/
 abbrev Usize.Insts.CoreIterRangeStep : iter.range.Step Usize :=
-  Aeneas.Std.core.iter.range.StepUsize
+  HaxLean.Aeneas.Std.core.iter.range.StepUsize
 
 /-- `Iterator::next` on `Range<A>`. -/
 abbrev ops.range.Range.Insts.CoreIterTraitsIteratorIterator.next :=
-  @Aeneas.Std.core.iter.range.IteratorRange.next
+  @HaxLean.Aeneas.Std.core.iter.range.IteratorRange.next
 
 uscalar /-- `wrapping_add` on an unsigned scalar, in `RustM`. -/
 def num.«%S».wrapping_add (x y : «%S») : RustM «%S» :=
-  .ok (Aeneas.Std.core.num.«%S».wrapping_add x y)
+  .ok (HaxLean.Aeneas.Std.core.num.«%S».wrapping_add x y)
 
 uscalar /-- `wrapping_sub` on an unsigned scalar, in `RustM`. -/
 def num.«%S».wrapping_sub (x y : «%S») : RustM «%S» :=
-  .ok (Aeneas.Std.core.num.«%S».wrapping_sub x y)
+  .ok (HaxLean.Aeneas.Std.core.num.«%S».wrapping_sub x y)
 
 uscalar /-- `wrapping_mul` on an unsigned scalar, in `RustM`. -/
 def num.«%S».wrapping_mul (x y : «%S») : RustM «%S» :=
-  .ok (Aeneas.Std.core.num.«%S».wrapping_mul x y)
+  .ok (HaxLean.Aeneas.Std.core.num.«%S».wrapping_mul x y)
 
 /-- `core::slice::{[T]}::len` in `RustM`: the vendored pure `Slice.len`
     (`backends/lean/Aeneas/Std/Slice.lean`, `Slice.len`, `@[rust_fun "core::slice::{[@T]}::len"
     -canFail -lift]`), which the backend output calls through the lifted form. -/
 def slice.Slice.len {T : Type} (s : Slice T) : RustM Usize :=
-  .ok (Aeneas.Std.Slice.len s)
+  .ok (HaxLean.Aeneas.Std.Slice.len s)
 
 /-- `<usize as SliceIndex<[T]>>`: the vendored `SliceIndexUsizeSlice`
     (`backends/lean/Aeneas/Std/Slice.lean`, `core.slice.index.SliceIndexUsizeSlice`). -/
 abbrev Usize.Insts.CoreSliceIndexSliceIndexSliceT (T : Type) :
-    Aeneas.Std.core.slice.index.SliceIndex Usize (Slice T) T :=
-  Aeneas.Std.core.slice.index.SliceIndexUsizeSlice T
+    HaxLean.Aeneas.Std.core.slice.index.SliceIndex Usize (Slice T) T :=
+  HaxLean.Aeneas.Std.core.slice.index.SliceIndexUsizeSlice T
 
 end CoreModels.core
 
 namespace CoreModels.alloc
 
-open Aeneas.Std
+open HaxLean.Aeneas.Std
 
 /-- `alloc::vec::{Vec<T>}::len` in `RustM`: the vendored pure `Vec.len`
     (`backends/lean/Aeneas/Std/Vec.lean`, `Vec.len`, `-canFail -lift`), which the backend
-    output calls through the lifted form. The pure form stays `Aeneas.Std.alloc.vec.Vec.len`. -/
-def vec.Vec.len {T : Type} (v : Aeneas.Std.alloc.vec.Vec T) : RustM Usize :=
-  .ok (Aeneas.Std.alloc.vec.Vec.len v)
+    output calls through the lifted form. The pure form stays `HaxLean.Aeneas.Std.alloc.vec.Vec.len`. -/
+def vec.Vec.len {T : Type} (v : HaxLean.Aeneas.Std.alloc.vec.Vec T) : RustM Usize :=
+  .ok (HaxLean.Aeneas.Std.alloc.vec.Vec.len v)
 
 /-- `<Vec<T> as IndexMut<I>>::index_mut`: the vendored `Vec.index_mut`
     (`backends/lean/Aeneas/Std/Vec.lean`, `Vec.index_mut`), under the instance name the
     backend output uses. -/
 def vec.Vec.Insts.CoreOpsIndexIndexMut.index_mut {T I Output : Type}
-    (inst : Aeneas.Std.core.slice.index.SliceIndex I (Slice T) Output)
-    (self : Aeneas.Std.alloc.vec.Vec T) (i : I) :
-    RustM (Output × (Output → Aeneas.Std.alloc.vec.Vec T)) :=
-  Aeneas.Std.alloc.vec.Vec.index_mut inst self i
+    (inst : HaxLean.Aeneas.Std.core.slice.index.SliceIndex I (Slice T) Output)
+    (self : HaxLean.Aeneas.Std.alloc.vec.Vec T) (i : I) :
+    RustM (Output × (Output → HaxLean.Aeneas.Std.alloc.vec.Vec T)) :=
+  HaxLean.Aeneas.Std.alloc.vec.Vec.index_mut inst self i
 
 end CoreModels.alloc
 
-namespace Aeneas.Discriminant
+namespace HaxLean.Aeneas.Discriminant
 
 open Lean
 
@@ -237,4 +260,10 @@ meta initialize registerBuiltinAttribute {
   add := fun _ _ _ => pure ()
 }
 
-end Aeneas.Discriminant
+end HaxLean.Aeneas.Discriminant
+
+/-! The printed output names the vendored model `Aeneas.*`, as upstream does; the model lives
+under `HaxLean.Aeneas` so that it does not clash with the Aeneas package. The aliases below are
+the only place where `Aeneas.*` names the vendored model. -/
+
+alias_namespace Aeneas => HaxLean.Aeneas

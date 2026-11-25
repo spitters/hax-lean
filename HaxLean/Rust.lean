@@ -33,6 +33,6 @@ public import HaxLean.Rust.Vec
 
 The `RustM` monad (`ok`, `fail` with `panic` or `undef`, `div`) with its weakest-precondition
 interpretation, the machine-integer types, and `Array`, `Slice` and `alloc.vec.Vec`, under
-the namespace `Aeneas.Std`. Names and signatures follow the Aeneas library; the modules
+the namespace `HaxLean.Aeneas.Std`. Names and signatures follow the Aeneas library; the modules
 here depend on the Lean core library only.
 -/

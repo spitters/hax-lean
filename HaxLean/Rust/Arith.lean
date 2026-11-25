@@ -25,7 +25,7 @@ module
 
 set_option autoImplicit false
 
-namespace Aeneas.Arith
+namespace HaxLean.Aeneas.Arith
 
 /-- `Int.bmod x (2 ^ (n + 1)) = x` for `x` in `[-2^n, 2^n)`. -/
 theorem Int.bmod_pow2_eq_of_inBounds (n : Nat) (x : Int)
@@ -46,4 +46,4 @@ theorem Int.bmod_pow2_eq_of_inBounds' (n : Nat) (x : Int)
   have : n - 1 + 1 = n := by omega
   simpa [this] using h
 
-end Aeneas.Arith
+end HaxLean.Aeneas.Arith

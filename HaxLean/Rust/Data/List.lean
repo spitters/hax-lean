@@ -31,7 +31,7 @@ universe u v w
 
 namespace List
 
-open Aeneas
+open HaxLean.Aeneas
 
 section
 variable {α : Type u} {β : Type v}

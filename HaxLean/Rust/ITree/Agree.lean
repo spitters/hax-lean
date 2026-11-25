@@ -21,7 +21,7 @@ public import HaxLean.Rust.ITreeResult
 /-!
 # Agreement of flat results with interaction-tree results
 
-The vendored flat model `Aeneas.Std.RustM` has two error kinds (`panic`, `undef`); upstream
+The vendored flat model `HaxLean.Aeneas.Std.RustM` has two error kinds (`panic`, `undef`); upstream
 Aeneas has seven, and its operations fail with the kind of the fault (`integerOverflow`,
 `divisionByZero`, `assertionFailure`, `arrayOutOfBounds`). The vendored operations fail with
 `panic` at the same arguments. The map `RustM.toITree` of `HaxLean.Rust.ITreeResult` keeps
@@ -52,9 +52,9 @@ The module transcribes the upstream combinators `Result.ofOption`, `massert` and
 
 set_option autoImplicit false
 
-namespace Aeneas.Std.ITreeModel
+namespace HaxLean.Aeneas.Std.ITreeModel
 
-open Aeneas.Data.Coinductive
+open HaxLean.Aeneas.Data.Coinductive
 
 universe u
 
@@ -87,11 +87,11 @@ theorem IResult.ok_inj {α : Type u} {a b : α} :
     (IResult.ok a : IResult α) = IResult.ok b ↔ a = b :=
   ret_inj
 
-end Aeneas.Std.ITreeModel
+end HaxLean.Aeneas.Std.ITreeModel
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
-open Aeneas.Data.Coinductive ITreeModel
+open HaxLean.Aeneas.Data.Coinductive ITreeModel
 
 universe u v
 
@@ -169,14 +169,14 @@ theorem toITree_ofOption {α : Type u} (x : Option α) (e : Error) :
 /-- `massert` agrees with upstream `massert`; the flat failure is `panic`, upstream's is
 `assertionFailure`. -/
 theorem agrees_massert (b : Prop) [Decidable b] :
-    Agrees (Aeneas.Std.massert b) (ITreeModel.massert b) := by
-  unfold Aeneas.Std.massert ITreeModel.massert
+    Agrees (HaxLean.Aeneas.Std.massert b) (ITreeModel.massert b) := by
+  unfold HaxLean.Aeneas.Std.massert ITreeModel.massert
   split <;> first | rfl | exact agrees_fail _ _
 
 /-- `lift` is upstream `lift`. -/
-theorem toITree_lift {α : Type u} (x : α) : toITree (Aeneas.Std.lift x) = ITreeModel.lift x :=
+theorem toITree_lift {α : Type u} (x : α) : toITree (HaxLean.Aeneas.Std.lift x) = ITreeModel.lift x :=
   rfl
 
 end RustM
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

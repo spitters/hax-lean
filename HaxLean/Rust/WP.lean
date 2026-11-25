@@ -36,9 +36,9 @@ set_option autoImplicit false
 
 universe u v w
 
-namespace Aeneas.Std.WP
+namespace HaxLean.Aeneas.Std.WP
 
-open Aeneas.Std RustM
+open HaxLean.Aeneas.Std RustM
 
 section
 variable {α : Type u} {β : Type v}
@@ -295,11 +295,11 @@ theorem spec_of_partialSpec
 
 end
 
-end Aeneas.Std.WP
+end HaxLean.Aeneas.Std.WP
 
-namespace Aeneas
+namespace HaxLean.Aeneas
 
-open Aeneas.Std WP RustM
+open HaxLean.Aeneas.Std WP RustM
 
 /-!
 # Hoare triple notation
@@ -391,28 +391,28 @@ meta def mkPost (p : Term) (xs : List Term) : MacroM Term := do
 macro_rules
   | `($e ⦃ $x => $p ⦄) => do
     let post ← mkPost p [x]
-    `(Aeneas.Std.WP.spec $e $post)
+    `(HaxLean.Aeneas.Std.WP.spec $e $post)
   | `($e ⦃ $x => $p ⦄div) => do
     let post ← mkPost p [x]
-    `(Aeneas.Std.WP.dspec $e $post)
+    `(HaxLean.Aeneas.Std.WP.dspec $e $post)
 
 macro_rules
   | `($e ⦃ $x $xs:term* => $p ⦄) => do
     let post ← mkPost p (x :: xs.toList)
-    `(Aeneas.Std.WP.spec $e $post)
+    `(HaxLean.Aeneas.Std.WP.spec $e $post)
   | `($e ⦃ $x $xs:term* => $p ⦄div) => do
     let post ← mkPost p (x :: xs.toList)
-    `(Aeneas.Std.WP.dspec $e $post)
+    `(HaxLean.Aeneas.Std.WP.dspec $e $post)
 
 macro_rules
-  | `($e ⦃ $p ⦄) => do `(_root_.Aeneas.Std.WP.spec $e $p)
-  | `($e ⦃ $p ⦄div) => do `(_root_.Aeneas.Std.WP.dspec $e $p)
+  | `($e ⦃ $p ⦄) => do `(_root_.HaxLean.Aeneas.Std.WP.spec $e $p)
+  | `($e ⦃ $p ⦄div) => do `(_root_.HaxLean.Aeneas.Std.WP.dspec $e $p)
 
-end Aeneas
+end HaxLean.Aeneas
 
-namespace Aeneas.Std.WP
+namespace HaxLean.Aeneas.Std.WP
 
-open Aeneas.Std RustM
+open HaxLean.Aeneas.Std RustM
 
 section
 variable {α : Type u}
@@ -434,15 +434,15 @@ theorem imp_exists_iff {α} (P : α → Prop) (Q : Prop) :
 
 end
 
-end Aeneas.Std.WP
+end HaxLean.Aeneas.Std.WP
 
-namespace Aeneas.Std.WP
+namespace HaxLean.Aeneas.Std.WP
 
 /-!
 # `mvcgen`
 -/
 
-open Aeneas.Std RustM
+open HaxLean.Aeneas.Std RustM
 open _root_.Std.Do
 
 instance : LawfulMonad RustM where
@@ -536,9 +536,9 @@ theorem triple_in_hypothesis {α : Type} {f : RustM α} {Q : α → Assertion Ru
     p := by
   cases f <;> simp_all [Triple, WP.wp, PredTrans.apply]
 
-end Aeneas.Std.WP
+end HaxLean.Aeneas.Std.WP
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open WP
 
@@ -590,18 +590,18 @@ theorem loop.spec_decr_nat {α : Type u} {β : Type v}
   have := loop.spec measure inv post body x hBody hInv
   apply this
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std
 
-namespace Aeneas.Std.WP
+namespace HaxLean.Aeneas.Std.WP
 
 /-- `(Unit → p) ↔ p`. -/
 theorem forall_unit {p : Prop} : (Unit → p) ↔ p := by simp
 
-end Aeneas.Std.WP
+end HaxLean.Aeneas.Std.WP
 
 /-! ## `massert` (source: `PrimitivesLemmas.lean`) -/
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM WP
 
@@ -625,4 +625,4 @@ theorem spec_massert (b : Prop) [Decidable b] {P : Post Unit} :
 @[simp] theorem massert_True : massert True = ok () := by simp [massert]
 @[simp] theorem massert_False : massert False = fail .panic := by simp [massert]
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

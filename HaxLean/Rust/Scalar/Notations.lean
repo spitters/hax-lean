@@ -29,7 +29,7 @@ public meta import Lean
 
 set_option autoImplicit false
 
-namespace Aeneas
+namespace HaxLean.Aeneas
 
 namespace Std
 
@@ -99,4 +99,4 @@ example (x : U32) : Bool :=
 
 end Std
 
-end Aeneas
+end HaxLean.Aeneas

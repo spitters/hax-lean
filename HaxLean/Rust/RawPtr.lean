@@ -27,7 +27,7 @@ A raw pointer is modelled by the value it points to, tagged with its mutability.
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 /-- Mutability of a raw pointer. -/
 inductive Mutability where
@@ -61,4 +61,4 @@ def RawPtr.cast_scalar {T} {M} (T' : Type) (M' : Mutability) [IsScalar T] [IsSca
   RustM (RawPtr T' M') :=
   .fail .undef
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

@@ -13,7 +13,7 @@ see README in this folder.
 -/
 universe u v w a b
 
-namespace Aeneas.Data.Coinductive
+namespace HaxLean.Aeneas.Data.Coinductive
 
 @[expose] public section
 

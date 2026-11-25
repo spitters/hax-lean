@@ -673,7 +673,7 @@ def renderFnContract (sl : String → Option String) (hooks : ClassHooks) (env :
     let post := match outInv with
       | some p => s!"({ens} ∧ {p})"
       | none => ens
-    let concl := if monadic then s!"∃ out, {call} = Aeneas.Std.RustM.ok out ∧ {post}"
+    let concl := if monadic then s!"∃ out, {call} = HaxLean.Aeneas.Std.RustM.ok out ∧ {post}"
       else s!"let out := {call}; {post}"
     let binders := gb ++ bindersStr sl c.params
     let q := if binders.isEmpty then "" else s!"∀{binders}, "

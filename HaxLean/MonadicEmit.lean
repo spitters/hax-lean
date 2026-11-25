@@ -12,7 +12,7 @@ public import HaxLean.Range.Heads
 # Monadic emission of the effect closure
 
 The opt-in `--emit-monadic` mode of haxpipeT. A function is emitted in
-`Aeneas.Std.RustM` when its body reaches an operation that panics in Rust, or calls a
+`HaxLean.Aeneas.Std.RustM` when its body reaches an operation that panics in Rust, or calls a
 function so emitted; every other function keeps its total surface definition.
 
 A call of a partial operation is printed as the guarded operation of

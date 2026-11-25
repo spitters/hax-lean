@@ -32,7 +32,7 @@ integer. The module gives the bounds, the checked constructors `tryMk`, the lite
 
 set_option autoImplicit false
 
-namespace Aeneas
+namespace HaxLean.Aeneas
 
 namespace Std
 
@@ -668,7 +668,7 @@ theorem IScalar.ofInt_val_eq {ty : IScalarTy} {x : Int}
   have h0 := Int.emod_nonneg x (Int.ne_of_gt hpos)
   simp only [BitVec.toNat_ofFin, Int.toNat_of_nonneg h0]
   rw [show (2:Int)^ty.numBits = ((2^ty.numBits : Nat) : Int) by simp, Int.emod_bmod]
-  exact Aeneas.Arith.Int.bmod_pow2_eq_of_inBounds' _ _ hn h.1 h.2
+  exact HaxLean.Aeneas.Arith.Int.bmod_pow2_eq_of_inBounds' _ _ hn h.1 h.2
 
 theorem UScalar.tryMkOpt_eq (ty : UScalarTy) (x : Nat) :
   match tryMkOpt ty x with
@@ -1306,4 +1306,4 @@ theorem IScalar.bv_mk_apply {ty : IScalarTy} (x : BitVec ty.numBits) :
 
 end Std
 
-end Aeneas
+end HaxLean.Aeneas

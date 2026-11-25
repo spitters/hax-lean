@@ -27,7 +27,7 @@ set_option autoImplicit false
 
 universe u
 
-namespace Aeneas
+namespace HaxLean.Aeneas
 
 namespace Std
 
@@ -56,4 +56,4 @@ structure core.ops.range.RangeInclusive (Idx : Type u) where
 
 end Std
 
-end Aeneas
+end HaxLean.Aeneas

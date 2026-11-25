@@ -29,7 +29,7 @@ modulo the bit width.
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open ScalarElab
 
@@ -61,4 +61,4 @@ def IScalar.rotate_right {ty} (x : IScalar ty) (shift : U32) : IScalar ty :=
 /- `core::num::{_}::rotate_right` -/
 iscalar def core.num.«%S».rotate_right : «%S» → U32 → «%S» := @IScalar.rotate_right .«%S»
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

@@ -32,7 +32,7 @@ set_option autoImplicit false
 
 universe u
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error WP
 
@@ -394,4 +394,4 @@ theorem Array.index_SliceIndexRangeFromUsizeSlice {T : Type} {N : Usize}
       (core.slice.index.SliceIndexRangeFromUsizeSlice T)) a r =
     core.slice.index.SliceIndexRangeFromUsizeSlice.index r a.to_slice := by rfl
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

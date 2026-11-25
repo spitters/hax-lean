@@ -27,9 +27,9 @@ import all Init.Internal.Order.Basic
 Upstream Aeneas types its generated Lean code against `Result α := ITree RustEffect α`, an
 interaction tree whose leaves are values (`ok := ret`), whose only event is a failure
 (`fail e`, a `vis` node with an empty answer type) and whose bottom is `div`. The vendored
-model `Aeneas.Std.RustM` of `HaxLean.Rust.Primitives` is the flat inductive
+model `HaxLean.Aeneas.Std.RustM` of `HaxLean.Rust.Primitives` is the flat inductive
 `ok | fail | div`. This module transcribes the upstream monad as `IResult` under the
-namespace `Aeneas.Std.ITreeModel` and relates the two by the map `RustM.toITree`:
+namespace `HaxLean.Aeneas.Std.ITreeModel` and relates the two by the map `RustM.toITree`:
 
 * `toITree` is a monad morphism (`toITree_pure`, `toITree_bind`) that sends `fail` to `fail`
   (`toITree_fail`) and `div` to `div` (`toITree_div`), and it is injective
@@ -45,9 +45,9 @@ By these theorems that certificate is the statement that the corresponding upstr
 
 @[expose] public section
 
-namespace Aeneas.Std.ITreeModel
+namespace HaxLean.Aeneas.Std.ITreeModel
 
-open Aeneas.Data.Coinductive
+open HaxLean.Aeneas.Data.Coinductive
 
 universe u v w
 
@@ -132,7 +132,7 @@ noncomputable instance {α : Type u} : CCPO (IResult α) :=
 theorem bind_mono {R : Type u} {γ : Sort w} {S : Type v} [PartialOrder γ]
     (f : γ → IResult R) (g : γ → R → IResult S) :
     monotone f → monotone g → monotone (fun x => bind (f x) (g x)) :=
-  Aeneas.Data.Coinductive.bind_mono f g
+  HaxLean.Aeneas.Data.Coinductive.bind_mono f g
 
 end Order
 
@@ -148,7 +148,7 @@ partial_fixpoint
 /-! ## The map from the flat monad -/
 
 /-- The error kind of upstream Aeneas named by an error kind of the flat model. -/
-def Error.ofStd : Aeneas.Std.Error → Error
+def Error.ofStd : HaxLean.Aeneas.Std.Error → Error
   | .panic => .panic
   | .undef => .undef
 
@@ -157,11 +157,11 @@ theorem Error.ofStd_injective : Function.Injective Error.ofStd := by
   intro a b h
   cases a <;> cases b <;> first | rfl | cases h
 
-end Aeneas.Std.ITreeModel
+end HaxLean.Aeneas.Std.ITreeModel
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
-open Aeneas.Data.Coinductive ITreeModel
+open HaxLean.Aeneas.Data.Coinductive ITreeModel
 
 universe u v
 
@@ -212,11 +212,11 @@ theorem toITree_eq_ok_iff {α : Type u} (x : RustM α) (y : α) :
 loop body. The proof is fixpoint induction on the flat `loop`; its motive is admissible
 because the flat bottom `div` is not `ok`. -/
 theorem loop_toITree_of_ok {α : Type u} {β : Type v} (body : α → RustM (ControlFlow α β))
-    (s : α) (y : β) (h : Aeneas.Std.loop body s = .ok y) :
+    (s : α) (y : β) (h : HaxLean.Aeneas.Std.loop body s = .ok y) :
     ITreeModel.loop (fun a => toITree (body a)) s = IResult.ok y := by
   revert s y
-  delta Aeneas.Std.loop
-  refine Lean.Order.fix_induct (Aeneas.Std.loop._proof_1 body)
+  delta HaxLean.Aeneas.Std.loop
+  refine Lean.Order.fix_induct (HaxLean.Aeneas.Std.loop._proof_1 body)
     (motive := fun g => ∀ s y, g s = .ok y →
       ITreeModel.loop (fun a => toITree (body a)) s = IResult.ok y) ?_ ?_
   · apply Lean.Order.admissible_pi; intro s
@@ -243,4 +243,4 @@ theorem loop_toITree_of_ok {α : Type u} {β : Type v} (body : α → RustM (Con
 
 end RustM
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

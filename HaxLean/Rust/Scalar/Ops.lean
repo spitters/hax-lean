@@ -37,7 +37,7 @@ set_option autoImplicit false
 
 universe u v
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error Arith ScalarElab WP
 
@@ -741,4 +741,4 @@ theorem HNeg.hNeg.step {ty} (x: IScalar ty) :
   show partialSpec (IScalar.neg x) _ _ _
   exact IScalar.neg_step x
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

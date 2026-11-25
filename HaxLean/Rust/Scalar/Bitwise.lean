@@ -30,7 +30,7 @@ public import HaxLean.Rust.Scalar.Elab
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error Arith ScalarElab WP
 
@@ -423,4 +423,4 @@ theorem IScalar.not_spec {ty} (x : IScalar ty) :
   show (x.bv ^^^ y.bv).toNat = x.bv.toNat ^^^ y.bv.toNat
   rw [BitVec.toNat_xor]
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

@@ -17,7 +17,7 @@ public import Std.WP
 
 The operations of `HaxLean.Runtime` that panic in Rust (checked arithmetic, division and
 remainder, shifts, indexing, slicing, `unwrap`, `assert`, `panic`) as computations in
-`Aeneas.Std.RustM`. Each guarded operation `opM` is defined from the total operation `op` of
+`HaxLean.Aeneas.Std.RustM`. Each guarded operation `opM` is defined from the total operation `op` of
 `Hax` as `if guard then pure (op args) else .fail .panic`, where `guard` is the condition
 under which Rust does not panic. Every lemma about a total operation therefore applies to the
 value of the guarded one.
@@ -30,7 +30,7 @@ correctness).
 
 ## Main definitions
 
-* `Aeneas.Std.RustM.instStdWPMonad`: `RustM` as a `Std.WP.WPMonad` over `Prop` with
+* `HaxLean.Aeneas.Std.RustM.instStdWPMonad`: `RustM` as a `Std.WP.WPMonad` over `Prop` with
   exception postcondition `Error → Prop`.
 * `Hax.addM_w`, `Hax.subM_w`, `Hax.mulM_w`, `Hax.addM_iw`, `Hax.subM_iw`, `Hax.mulM_iw`:
   checked arithmetic at width `w`, unsigned and signed.
@@ -69,7 +69,7 @@ set_option autoImplicit false
 
 universe u
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open _root_.Std.WP Lean.Order
 
@@ -92,11 +92,11 @@ instance RustM.instStdWPMonad : _root_.Std.WP.WPMonad RustM.{u} Prop (Error → 
   pure_le_wp_pure _ _ _ := PartialOrder.rel_refl
   bind_le_wp_bind x _ := fun _ _ => by cases x <;> exact id
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std
 
 namespace Hax
 
-open Aeneas.Std (RustM Error massert massert_ok)
+open HaxLean.Aeneas.Std (RustM Error massert massert_ok)
 open _root_.Std.WP Lean.Order
 
 /-- A computation equal to `pure v` whenever `g` holds meets the guard triple: precondition
@@ -704,7 +704,7 @@ macro_rules
 
 namespace Hax.RuntimeMExamples
 
-open Aeneas.Std (RustM Error)
+open HaxLean.Aeneas.Std (RustM Error)
 open _root_.Std.WP Lean.Order
 
 /-- A checked increment followed by an index read: no panic when the incremented index is in

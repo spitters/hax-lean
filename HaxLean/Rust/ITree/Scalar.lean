@@ -61,7 +61,7 @@ is the value of the upstream one (`IScalar.rem_toITree_of_ok`).
 
 set_option autoImplicit false
 
-namespace Aeneas.Std.ITreeModel
+namespace HaxLean.Aeneas.Std.ITreeModel
 
 /-- Upstream `UScalar.tryMk`: the scalar of value `x`, or `integerOverflow`. -/
 def UScalar.tryMk (ty : UScalarTy) (x : Nat) : IResult (Std.UScalar ty) :=
@@ -118,9 +118,9 @@ def IScalar.rem {ty : IScalarTy} (x y : Std.IScalar ty) : IResult (Std.IScalar t
   if y.val != 0 then IResult.ok ⟨BitVec.srem x.bv y.bv⟩
   else IResult.fail .divisionByZero
 
-end Aeneas.Std.ITreeModel
+end HaxLean.Aeneas.Std.ITreeModel
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM
 
@@ -200,4 +200,4 @@ theorem IScalar.rem_toITree_of_ok {ty : IScalarTy} (x y z : IScalar ty)
     · cases h
   · cases h
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

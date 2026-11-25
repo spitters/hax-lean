@@ -28,7 +28,7 @@ unsigned value modulo its size.
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error Arith
 
@@ -66,4 +66,4 @@ theorem UScalar.ofNatCore_bv_lt_equiv {ty} (x y : Nat) (hx) (hy) :
 @[simp] theorem Usize.val_mod_size_eq (x : Usize) : x.val % Usize.size = x.val := by
   apply Nat.mod_eq_of_lt; simpa [Usize.size, Usize.numBits] using x.hBounds
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

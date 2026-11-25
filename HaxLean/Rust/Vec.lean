@@ -32,7 +32,7 @@ set_option autoImplicit false
 
 universe u
 
-namespace Aeneas
+namespace HaxLean.Aeneas
 
 namespace Std
 
@@ -394,4 +394,4 @@ def core.clone.CloneallocvecVec {T : Type} (cloneInst : core.clone.Clone T) :
 
 end Std
 
-end Aeneas
+end HaxLean.Aeneas

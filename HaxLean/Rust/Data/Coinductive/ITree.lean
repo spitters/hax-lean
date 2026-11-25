@@ -18,7 +18,7 @@ universe u v w a b
 
 @[expose] public section
 
-namespace Aeneas.Data.Coinductive
+namespace HaxLean.Aeneas.Data.Coinductive
 
 open Lean.Order
 
@@ -392,4 +392,4 @@ theorem ITree.div_is_bot :
   apply ITree.le_div_is_div
   exact bot_le _
 
-namespace Aeneas.Data.Coinductive
+namespace HaxLean.Aeneas.Data.Coinductive

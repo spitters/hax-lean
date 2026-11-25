@@ -26,12 +26,12 @@ public import HaxLean.Rust.Array
 /-!
 # Arrays of upstream Aeneas over the interaction-tree result
 
-The vendored `Aeneas.Std.Array α n` is the subtype of lists of length `n`, and the vendored
+The vendored `HaxLean.Aeneas.Std.Array α n` is the subtype of lists of length `n`, and the vendored
 `Slice α` the subtype of lists of length at most `Usize.max`. Upstream Aeneas at `b08bf81`
 defines both as structures over the length-indexed list `ListN` (so that inductive types may
 use them in positive positions). The module transcribes `ListN`, the upstream `Slice` and
 `Array` and the array operations the compiler's Aeneas front reads, under the namespace
-`Aeneas.Std.ITreeModel`, and relates them to the vendored ones through the value maps
+`HaxLean.Aeneas.Std.ITreeModel`, and relates them to the vendored ones through the value maps
 `Array.toUp` and `Slice.toUp`, which keep the list of elements (`Array.toUp_val`,
 `Slice.toUp_val`):
 
@@ -57,7 +57,7 @@ use them in positive positions). The module transcribes `ListN`, the upstream `S
 
 set_option autoImplicit false
 
-namespace Aeneas.Std.ITreeModel
+namespace HaxLean.Aeneas.Std.ITreeModel
 
 universe u
 
@@ -168,11 +168,11 @@ def Array.update {α : Type u} {n : Usize} (v : Array α n) (i : Usize) (x : α)
 
 /-- Upstream `Array.to_slice`: the array as a slice. -/
 def Array.to_slice {α : Type u} {n : Usize} (v : Array α n) : Slice α :=
-  .from v.val (Aeneas.Std.Array.length_le_max ⟨v.val, v.property⟩)
+  .from v.val (HaxLean.Aeneas.Std.Array.length_le_max ⟨v.val, v.property⟩)
 
-end Aeneas.Std.ITreeModel
+end HaxLean.Aeneas.Std.ITreeModel
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM
 
@@ -228,4 +228,4 @@ theorem Array.update_agrees {α : Type u} {n : Usize} (a : Array α n) (i : Usiz
     congr 1
     exact ITreeModel.Array.from_congr (by rw [Array.toUp_val]) _ _
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

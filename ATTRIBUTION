@@ -5,7 +5,8 @@ HaxLean/Rust.lean and the modules under HaxLean/Rust/
 ------------------------------------------------------
 
 These modules are a port of part of the Lean standard library of Aeneas
-(the `Aeneas.Std` namespace), taken from the Cryspen fork of Aeneas:
+(the `Aeneas.Std` namespace, here `HaxLean.Aeneas.Std`), taken from the Cryspen fork of
+Aeneas:
 
   Repository: https://github.com/cryspen/aeneas
   Commit:     6852e6474ec508930acba4df79977b3483a10d10

@@ -21,13 +21,13 @@ file elaborates with `import Hax` replaced by `import HaxLean.HaxBackendPrelude`
 The definitions follow the proof-libs sources of the backend's commit (hax
 `36174312c7`, `hax-lib/proof-libs/lean/Hax`):
 
-* `RustM` is `Aeneas.Std.RustM`, the machine integers are `UScalar` and `IScalar`.
+* `RustM` is `HaxLean.Aeneas.Std.RustM`, the machine integers are `UScalar` and `IScalar`.
 * `^^^?`, `&&&?`, `|||?` are total; `+?`, `-?`, `*?` are the Aeneas checked operations
   (a panic on overflow); `>>>?`, `<<<?` panic when the amount is negative or at least the
   width.
 * `Rust_primitives.Hax.cast_op` is Rust `as` between unsigned integers (truncation or zero
   extension).
-* `RustArray α n` is `Aeneas.Std.Array α n`; `a[i]_?` is `Array.index_usize` and
+* `RustArray α n` is `HaxLean.Aeneas.Std.Array α n`; `a[i]_?` is `Array.index_usize` and
   `update_at_usize` is `Array.update`, both panicking out of range.
 * `Rust_primitives.Hax.Folds.fold_range s e inv init body` runs `body` on the indices
   `s, …, e - 1` in order, ignoring the invariant `inv`.
@@ -49,10 +49,10 @@ set_option autoImplicit false
 
 namespace HaxBackend
 
-open Aeneas.Std
+open HaxLean.Aeneas.Std
 
 /-- The result monad of the backend output. -/
-abbrev RustM := Aeneas.Std.RustM
+abbrev RustM := HaxLean.Aeneas.Std.RustM
 
 abbrev u8 := UScalar .U8
 abbrev u16 := UScalar .U16
@@ -154,7 +154,7 @@ structure Rust_primitives.Hax.Tuple2 (α0 α1 : Type) where
 /-! ## Arrays -/
 
 /-- A Rust array `[α; n]`. -/
-abbrev RustArray (α : Type) (n : usize) := Aeneas.Std.Array α n
+abbrev RustArray (α : Type) (n : usize) := HaxLean.Aeneas.Std.Array α n
 
 /-- Panicking lookup `xs[i]_?`. -/
 class GetElemResult (coll : Type) (idx : Type) (elem : outParam Type) where

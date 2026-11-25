@@ -35,7 +35,7 @@ methods.
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error ScalarElab
 
@@ -330,4 +330,4 @@ iscalar @[simp, grind =] theorem core.num.«%S».wrapping_shr_bv_eq (x : «%S»)
   (core.num.«%S».wrapping_shr x s).bv = x.bv.sshiftRight (s.val % %BitWidth) := by
   simp [core.num.«%S».wrapping_shr]
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

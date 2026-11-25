@@ -34,7 +34,7 @@ set_option autoImplicit false
 
 universe u v w
 
-namespace Aeneas
+namespace HaxLean.Aeneas
 
 namespace Std
 
@@ -287,4 +287,4 @@ structure core.ops.try_trait.Residual (Self O TryType: Type) where
 
 end Std
 
-end Aeneas
+end HaxLean.Aeneas

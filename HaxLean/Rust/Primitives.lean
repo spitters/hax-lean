@@ -35,7 +35,7 @@ set_option autoImplicit false
 
 universe u v w z
 
-namespace Aeneas
+namespace HaxLean.Aeneas
 
 namespace Std
 
@@ -403,4 +403,4 @@ structure Dyn (Trait : Type u → Type v) where
 
 end Std
 
-end Aeneas
+end HaxLean.Aeneas

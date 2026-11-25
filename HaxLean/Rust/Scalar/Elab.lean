@@ -35,7 +35,7 @@ omit the pointer-sized type. In `cmd`:
 
 set_option autoImplicit false
 
-namespace Aeneas.Std.ScalarElab
+namespace HaxLean.Aeneas.Std.ScalarElab
 
 open Lean Elab Command Term Meta
 
@@ -158,4 +158,4 @@ meta def scalarCommandImpl : CommandElab := fun stx => do
                  ("Isize", ←`(System.Platform.numBits), ←`(System.Platform.numBits/8))] cmd
   | _ => throwUnsupportedSyntax
 
-end Aeneas.Std.ScalarElab
+end HaxLean.Aeneas.Std.ScalarElab

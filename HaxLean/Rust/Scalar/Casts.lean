@@ -28,7 +28,7 @@ Unsigned sources are truncated or zero-extended, signed sources truncated or sig
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error Arith WP
 
@@ -221,4 +221,4 @@ theorem IScalar.val_mod_pow_inBounds {src_ty : IScalarTy} (tgt_ty : IScalarTy)
     · rw [Nat.min_eq_left h]; exact hMax
     · rw [Nat.min_eq_right h]; exact hBounds.2
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

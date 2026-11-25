@@ -37,7 +37,7 @@ set_option autoImplicit false
 
 universe u
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 /-- A Rust slice `[α]`: a list whose length is at most `Usize.max`. -/
 def Slice (α : Type u) := { l : List α // l.length ≤ Usize.max }
@@ -862,4 +862,4 @@ def core.slice.Slice.fill {T : Type} (cloneInst : core.clone.Clone T)
   | .fail e => .fail e
   | .div => .div
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

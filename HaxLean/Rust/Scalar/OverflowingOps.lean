@@ -32,7 +32,7 @@ overflowed.
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error ScalarElab
 
@@ -213,4 +213,4 @@ uscalar theorem core.num.«%S».overflowing_div_eq (x y : «%S») :
   overflowing_div x y = (·, false) <$> UScalar.div x y
   := UScalar.overflowing_div_eq x y
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

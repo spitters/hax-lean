@@ -33,7 +33,7 @@ the result when the corresponding `RustM` operation succeeds, `none` otherwise.
 
 set_option autoImplicit false
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error Arith ScalarElab WP
 
@@ -338,4 +338,4 @@ iscalar theorem «%S».checked_rem_bv_spec (x y : «%S») :
   | none => y.val = 0 ∨ (x.val = «%S».min ∧ y.val = -1) := by
   checked_transfer core.num.checked_rem_IScalar_bv_spec x y, core.num.checked_rem_IScalar x y
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

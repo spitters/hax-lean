@@ -15,7 +15,7 @@ universe u v
 
 @[expose] public section
 
-namespace Aeneas.Data.Coinductive
+namespace HaxLean.Aeneas.Data.Coinductive
 
 structure Effect : Type (u + 1) where
   I : Type u
@@ -56,4 +56,4 @@ instance (priority:=mid) {E₁ : Effect} {E₂ : Effect} {E' : Effect} [sub : E�
 instance (priority:=low) {E₁ : Effect} {E₂ : Effect} {E' : Effect} [sub : E₁ -< E₂] : E₁ -< E' ⊕ₑ E₂ where
   map t := let ⟨i, f⟩ := (sub.map t); ⟨.inr i, f⟩
 
-end Aeneas.Data.Coinductive
+end HaxLean.Aeneas.Data.Coinductive

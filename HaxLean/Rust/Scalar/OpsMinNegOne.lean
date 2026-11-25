@@ -17,7 +17,7 @@ The signed quotient and remainder panic when the dividend is the minimum of the 
 divisor is `-1`, as Rust does, at every signed width (`I8` to `I128`, `Isize`).
 -/
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM Error
 
@@ -35,4 +35,4 @@ theorem IScalar.div_min_neg_one {ty : IScalarTy} (x y : IScalar ty)
   unfold IScalar.div
   simp [hx, hy]
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

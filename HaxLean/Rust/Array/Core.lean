@@ -29,7 +29,7 @@ set_option autoImplicit false
 
 universe u
 
-namespace Aeneas.Std
+namespace HaxLean.Aeneas.Std
 
 open RustM WP
 
@@ -72,4 +72,4 @@ theorem List.clone_spec {α : Type u} {clone : α → RustM α} {l : List α}
   unfold List.clone
   split <;> simp_all
 
-end Aeneas.Std
+end HaxLean.Aeneas.Std

@@ -213,7 +213,7 @@ theorem defined_hax64Builtins_of_eq {f : String} {args : List Value} {v : Value}
 
 /-! ### Exact agreement with the guarded runtime -/
 
-open Aeneas.Std (RustM Error)
+open HaxLean.Aeneas.Std (RustM Error)
 
 /-- `ExactAgree enc a m`: the partial result `a` and the computation `m` agree exactly.
     `RustM.ofOption a .panic` is `enc <$> m`, so `a = some (enc v)` when `m = ok v` and

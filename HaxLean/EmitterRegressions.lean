@@ -5191,7 +5191,7 @@ end MonadicEmission
 
 namespace MonadicOut
 
-open Aeneas.Std (RustM)
+open HaxLean.Aeneas.Std (RustM)
 
 /-- A constant of the effect closure. -/
 def K :=

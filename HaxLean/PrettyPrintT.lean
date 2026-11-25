@@ -2922,7 +2922,7 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
         (partialize (surfaceDefs.map (·.2)), "mutual\n\n", "end\n\n" ++ insts)
   -- Under `--emit-monadic` the file imports the guarded operations and names `RustM`.
   let monadicImport := if emitMonadic then "import HaxLean.RuntimeM\n" else ""
-  let monadicOpen := if emitMonadic then "open Aeneas.Std (RustM)\n" else ""
+  let monadicOpen := if emitMonadic then "open HaxLean.Aeneas.Std (RustM)\n" else ""
   -- The theorems of the range checker's decision; a `partial def` literal is opaque to
   -- evaluation, so a file with partial literals has none.
   let rangeText := match rangePlan? with
