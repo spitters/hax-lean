@@ -121,7 +121,7 @@ def Vec.set {α : Type u} (v: Vec α) (i: Usize) (x: α) : Vec α :=
 
 /-- `v` with position `i` replaced by the value of `x`, when `x` is `some`. -/
 def Vec.set_opt {α : Type u} (v: Vec α) (i: Usize) (x: Option α) : Vec α :=
-  ⟨ v.val.set_opt i.val x, by have := v.property; simp [*] ⟩
+  ⟨ HaxLean.List.set_opt v.val i.val x, by have := v.property; simp [*] ⟩
 
 @[simp, grind =]
 theorem Vec.set_val_eq {α : Type u} (v: Vec α) (i: Usize) (x: α) :
@@ -130,7 +130,7 @@ theorem Vec.set_val_eq {α : Type u} (v: Vec α) (i: Usize) (x: α) :
 
 @[simp, grind =]
 theorem Vec.set_opt_val_eq {α : Type u} (v: Vec α) (i: Usize) (x: Option α) :
-  (v.set_opt i x) = v.val.set_opt i.val x := by
+  (v.set_opt i x) = HaxLean.List.set_opt v.val i.val x := by
   simp [set_opt]
 
 /-- `Vec::push`: a panic when the new length exceeds `Usize.max`. -/
@@ -337,14 +337,14 @@ def core.ops.deref.DerefMutVec {T : Type} :
 def alloc.vec.Vec.resize {T : Type} (cloneInst : core.clone.Clone T)
   (v : alloc.vec.Vec T) (new_len : Usize) (value : T) : RustM (alloc.vec.Vec T) := do
   if new_len.val < v.length then
-    ok ⟨ v.val.resize new_len value, by
+    ok ⟨ HaxLean.List.resize v.val new_len value, by
       rw [List.resize_length]
       have := new_len.hBounds
       simp only [Usize.max, Usize.numBits]
       omega ⟩
   else
     let value ← cloneInst.clone value
-    ok ⟨ v.val.resize new_len value, by
+    ok ⟨ HaxLean.List.resize v.val new_len value, by
       rw [List.resize_length]
       have := new_len.hBounds
       simp only [Usize.max, Usize.numBits]
@@ -373,7 +373,7 @@ def core.convert.FromBoxSliceVec (T : Type) :
 /-- `v` with its elements from position `i` onwards replaced by those of `s'`. -/
 def alloc.vec.Vec.setSlice! {α : Type u} (s : alloc.vec.Vec α) (i : Nat) (s' : List α) :
     alloc.vec.Vec α :=
-  ⟨s.val.setSlice! i s', by rw [List.length_setSlice!]; exact s.property⟩
+  ⟨HaxLean.List.setSlice! s.val i s', by rw [List.length_setSlice!]; exact s.property⟩
 
 @[simp, grind =]
 theorem alloc.vec.Vec.setSlice!_length {α : Type u} (s : alloc.vec.Vec α) (i : Nat)

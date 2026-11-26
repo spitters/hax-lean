@@ -130,7 +130,7 @@ def Slice.set {α : Type u} (v: Slice α) (i: Usize) (x: α) : Slice α :=
 
 /-- `v` with position `i` replaced by the value of `x`, when `x` is `some`. -/
 def Slice.set_opt {α : Type u} (v: Slice α) (i: Usize) (x: Option α) : Slice α :=
-  ⟨ v.val.set_opt i.val x, by have := v.property; simp [*] ⟩
+  ⟨ HaxLean.List.set_opt v.val i.val x, by have := v.property; simp [*] ⟩
 
 /-- `s` without its first `i` elements. -/
 def Slice.drop {α : Type u} (s : Slice α) (i : Usize) : Slice α :=
@@ -143,7 +143,7 @@ theorem Slice.getElem!_val_drop {T : Type u} (s : Slice T) (i : Usize) :
 
 @[simp]
 abbrev Slice.slice {α : Type u} [Inhabited α] (s : Slice α) (i j : Nat) : List α :=
-  s.val.slice i j
+  HaxLean.List.slice i j s.val
 
 /-- Indexing: a panic when `i` is out of range. -/
 def Slice.index_usize {α : Type u} (v: Slice α) (i: Usize) : RustM α :=
@@ -181,7 +181,7 @@ theorem Slice.set_val_eq {α : Type u} (v: Slice α) (i: Usize) (x: α) :
 
 @[simp]
 theorem Slice.set_opt_val_eq {α : Type u} (v: Slice α) (i: Usize) (x: Option α) :
-  (v.set_opt i x) = v.val.set_opt i.val x := by
+  (v.set_opt i x) = HaxLean.List.set_opt v.val i.val x := by
   simp [set_opt]
 
 theorem Slice.getElem!_Usize_set_ne
@@ -278,9 +278,9 @@ theorem Slice.update_index_eq α [Inhabited α] (x : Slice α) (i : Usize)
 /-- `s[r.start..r.end]`: a panic unless `r.start ≤ r.end ≤ s.len()`. -/
 def Slice.subslice {α : Type u} (s : Slice α) (r : Range Usize) : RustM (Slice α) :=
   if r.start.val ≤ r.end.val ∧ r.end.val ≤ s.length then
-    ok ⟨ s.val.slice r.start.val r.end.val,
+    ok ⟨ HaxLean.List.slice r.start.val r.end.val s.val,
           by
-            have := s.val.slice_length_le r.start.val r.end.val
+            have := HaxLean.List.slice_length_le r.start.val r.end.val s.val
             have := s.property
             omega ⟩
   else
@@ -312,7 +312,7 @@ def Slice.update_subslice {α : Type u} (s : Slice α) (r : Range Usize) (ss : S
     RustM (Slice α) :=
   if h: r.start.val ≤ r.end.val ∧ r.end.val ≤ s.length ∧ ss.val.length = r.end.val - r.start.val
   then
-    ok ⟨ s.val.setSlice! r.start.val ss.val, by
+    ok ⟨ HaxLean.List.setSlice! s.val r.start.val ss.val, by
       have := s.property; simp only [List.length_setSlice!]; exact this ⟩
   else
     fail panic
@@ -356,19 +356,19 @@ def core.slice.Slice.get_mut
 
 /-- A subslice of a slice has a length bounded by `Usize.max`. -/
 theorem Slice.slice_length_le_max {T : Type} (s : Slice T) (i j : Nat) :
-    (s.val.slice i j).length ≤ Usize.max :=
+    (HaxLean.List.slice i j s.val).length ≤ Usize.max :=
   Nat.le_trans (List.slice_length_le i j s.val) s.property
 
 /-- `setSlice!` preserves the bound `Usize.max` on the length. -/
 theorem Slice.setSlice!_length_le_max {T : Type} (s : Slice T) (i : Nat) (l : List T) :
-    (s.val.setSlice! i l).length ≤ Usize.max := by
+    (HaxLean.List.setSlice! s.val i l).length ≤ Usize.max := by
   rw [List.length_setSlice!]; exact s.property
 
 /-- `SliceIndex<Range<usize>>::get`. -/
 def core.slice.index.SliceIndexRangeUsizeSlice.get {T : Type} (r : Range Usize) (s : Slice T) :
   RustM (Option (Slice T)) :=
   if r.start ≤ r.end ∧ r.end ≤ s.length then
-    ok (some ⟨ s.val.slice r.start r.end, Slice.slice_length_le_max s _ _⟩)
+    ok (some ⟨ HaxLean.List.slice r.start r.end s.val, Slice.slice_length_le_max s _ _⟩)
   else ok none
 
 /-- `SliceIndex<Range<usize>>::get_mut`. -/
@@ -376,7 +376,7 @@ def core.slice.index.SliceIndexRangeUsizeSlice.get_mut
   {T : Type} (r : Range Usize) (s : Slice T) :
     RustM (Option (Slice T) × (Option (Slice T) → Slice T)) :=
   if r.start ≤ r.end ∧ r.end ≤ s.length then
-    ok (some ⟨ s.val.slice r.start r.end, Slice.slice_length_le_max s _ _⟩,
+    ok (some ⟨ HaxLean.List.slice r.start r.end s.val, Slice.slice_length_le_max s _ _⟩,
         fun s' =>
         match s' with
         | none => s
@@ -400,7 +400,7 @@ def core.slice.index.SliceIndexRangeUsizeSlice.get_unchecked_mut {T : Type} :
 def core.slice.index.SliceIndexRangeUsizeSlice.index {T : Type} (r : Range Usize) (s : Slice T) :
     RustM (Slice T) :=
   if r.start ≤ r.end ∧ r.end ≤ s.length then
-    ok (⟨ s.val.slice r.start r.end, Slice.slice_length_le_max s _ _⟩)
+    ok (⟨ HaxLean.List.slice r.start r.end s.val, Slice.slice_length_le_max s _ _⟩)
   else fail .panic
 
 /-- `SliceIndex<Range<usize>>::index_mut`: the subslice and its write-back. -/
@@ -408,7 +408,7 @@ def core.slice.index.SliceIndexRangeUsizeSlice.index_mut {T : Type} (r : Range U
     (s : Slice T) :
   RustM (Slice T × (Slice T → Slice T)) :=
   if r.start ≤ r.end ∧ r.end ≤ s.length then
-    ok (⟨ s.val.slice r.start r.end, Slice.slice_length_le_max s _ _⟩,
+    ok (⟨ HaxLean.List.slice r.start r.end s.val, Slice.slice_length_le_max s _ _⟩,
         fun s' => ⟨ List.setSlice! s.val r.start s', Slice.setSlice!_length_le_max s _ _ ⟩)
   else fail .panic
 
@@ -433,7 +433,7 @@ def core.slice.index.SliceIndexRangeUsizeSlice (T : Type) :
 def core.slice.index.SliceIndexRangeToUsizeSlice.get
   {T : Type} (r : core.ops.range.RangeTo Usize) (s : Slice T) : RustM (Option (Slice T)) :=
   if r.end ≤ s.length then
-    ok (some ⟨ s.val.slice 0 r.end, Slice.slice_length_le_max s _ _⟩)
+    ok (some ⟨ HaxLean.List.slice 0 r.end s.val, Slice.slice_length_le_max s _ _⟩)
   else ok none
 
 /-- `SliceIndex<RangeTo<usize>>::get_mut`. -/
@@ -441,7 +441,7 @@ def core.slice.index.SliceIndexRangeToUsizeSlice.get_mut
   {T : Type} (r : core.ops.range.RangeTo Usize) (s : Slice T) :
   RustM ((Option (Slice T)) × (Option (Slice T) → Slice T)) :=
   if r.end ≤ s.length then
-    ok (some ⟨ s.val.slice 0 r.end, Slice.slice_length_le_max s _ _⟩,
+    ok (some ⟨ HaxLean.List.slice 0 r.end s.val, Slice.slice_length_le_max s _ _⟩,
         fun s' =>
         match s' with
         | none => s
@@ -467,7 +467,7 @@ def core.slice.index.SliceIndexRangeToUsizeSlice.get_unchecked_mut
 def core.slice.index.SliceIndexRangeToUsizeSlice.index
   {T : Type} (r : core.ops.range.RangeTo Usize) (s : Slice T) : RustM (Slice T) :=
   if r.end ≤ s.length then
-    ok (⟨ s.val.slice 0 r.end, Slice.slice_length_le_max s _ _⟩)
+    ok (⟨ HaxLean.List.slice 0 r.end s.val, Slice.slice_length_le_max s _ _⟩)
   else fail .panic
 
 /-- `SliceIndex<RangeTo<usize>>::index_mut`: the prefix and its write-back. -/
@@ -475,7 +475,7 @@ def core.slice.index.SliceIndexRangeToUsizeSlice.index_mut
   {T : Type} (r : core.ops.range.RangeTo Usize) (s : Slice T) :
   RustM ((Slice T) × (Slice T → Slice T)) :=
   if r.end ≤ s.length then
-    ok (⟨ s.val.slice 0 r.end, Slice.slice_length_le_max s _ _⟩,
+    ok (⟨ HaxLean.List.slice 0 r.end s.val, Slice.slice_length_le_max s _ _⟩,
         fun s' => ⟨ List.setSlice! s.val 0 s'.val, Slice.setSlice!_length_le_max s _ _ ⟩)
   else fail .panic
 
@@ -648,7 +648,7 @@ def core.slice.index.SliceIndexRangeFromUsizeSlice.index_mut {T : Type}
   if r.start ≤ s.length then
     let s1 := s.drop r.start
     ok ( s1,
-         fun s2 => ⟨ s.val.setSlice! r.start s2, Slice.setSlice!_length_le_max s _ _ ⟩)
+         fun s2 => ⟨ HaxLean.List.setSlice! s.val r.start s2, Slice.setSlice!_length_le_max s _ _ ⟩)
   else fail .panic
 
 theorem _SliceIndexRangeFromUsizeSlice.index_mut.test {T : Type} (s : Slice T)
@@ -660,7 +660,7 @@ theorem _SliceIndexRangeFromUsizeSlice.index_mut.test {T : Type} (s : Slice T)
   unfold core.slice.index.SliceIndexRangeFromUsizeSlice.index_mut
   simp only [h, ↓reduceIte]
   apply Subtype.ext
-  show s.val.setSlice! r.start.val (s.val.drop r.start.val) = s.val
+  show HaxLean.List.setSlice! s.val r.start.val (s.val.drop r.start.val) = s.val
   apply List.ext_getElem?
   intro j
   by_cases hj : j < r.start.val
@@ -770,7 +770,7 @@ theorem Slice.index_SliceIndexRangeUsizeSliceInst {α : Type} (s : Slice α)
 
 /-- `s` with its elements from position `i` onwards replaced by those of `s'`. -/
 def Slice.setSlice! {α : Type u} (s : Slice α) (i : Nat) (s' : List α) : Slice α :=
-  ⟨s.val.setSlice! i s', by rw [List.length_setSlice!]; exact s.property⟩
+  ⟨HaxLean.List.setSlice! s.val i s', by rw [List.length_setSlice!]; exact s.property⟩
 
 @[simp, grind =]
 theorem Slice.setSlice!_length {α : Type u} (s : Slice α) (i : Nat) (s' : List α) :
@@ -779,7 +779,7 @@ theorem Slice.setSlice!_length {α : Type u} (s : Slice α) (i : Nat) (s' : List
 
 @[simp]
 theorem Slice.setSlice!_val {α : Type u} (s : Slice α) (i : Nat) (s' : List α) :
-  (s.setSlice! i s').val = s.val.setSlice! i s' := by
+  (s.setSlice! i s').val = HaxLean.List.setSlice! s.val i s' := by
   simp only [setSlice!]
 
 @[simp]
@@ -810,7 +810,7 @@ theorem core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec {α : Type}
     (r : core.ops.range.Range Usize) (s : Slice α) (h0 : r.start ≤ r.end)
     (h1 : r.end ≤ s.length) :
     core.slice.index.SliceIndexRangeUsizeSlice.index r s ⦃ (s1 : Slice α) =>
-      s1.val = s.val.slice r.start r.end ∧
+      s1.val = HaxLean.List.slice r.start r.end s.val ∧
       s1.length = r.end - r.start ⦄ := by
   simp only [UScalar.le_equiv] at h0
   simp only [core.slice.index.SliceIndexRangeUsizeSlice.index, UScalar.le_equiv, h0, h1,
@@ -823,7 +823,7 @@ theorem core.slice.index.SliceIndexRangeToUsizeSlice.index.step_spec {α : Type}
     (r : core.ops.range.RangeTo Usize) (s : Slice α) (h : r.end ≤ s.length) :
   core.slice.index.SliceIndexRangeToUsizeSlice.index r s
     ⦃ s1 =>
-      s1.val = s.val.slice 0 r.end ∧
+      s1.val = HaxLean.List.slice 0 r.end s.val ∧
       s1.length = r.end ⦄ := by
   simp only [core.slice.index.SliceIndexRangeToUsizeSlice.index, h, ↓reduceIte]
   refine (spec_ok _).2 ⟨rfl, ?_⟩

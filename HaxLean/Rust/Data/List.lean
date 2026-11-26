@@ -29,8 +29,9 @@ set_option autoImplicit false
 
 universe u v w
 
-namespace List
+namespace HaxLean.List
 
+open _root_.List
 open HaxLean.Aeneas
 
 section
@@ -44,7 +45,7 @@ def set_opt (l : List α) (i : Nat) (x : Option α) : List α :=
 
 @[simp]
 theorem length_set_opt (l : List α) (i : Nat) (x : Option α):
-  (l.set_opt i x).length = l.length := by
+  (set_opt l i x).length = l.length := by
   induction l generalizing i with
   | nil => rfl
   | cons hd tl ih =>
@@ -63,38 +64,38 @@ def resize (l : List α) (new_len : Nat) (x : α) : List α :=
 
 @[simp, grind =]
 theorem resize_length (l : List α) (new_len : Nat) (x : α) :
-  (l.resize new_len x).length = new_len := by
+  (resize l new_len x).length = new_len := by
   simp only [resize, Nat.zero_le, ↓reduceIte, length_append, length_take, length_replicate]
   omega
 
-@[simp] theorem slice_zero_j (l : List α) (j : Nat) : l.slice 0 j = l.take j := by simp [slice]
+@[simp] theorem slice_zero_j (l : List α) (j : Nat) : slice 0 j l = l.take j := by simp [slice]
 
-theorem slice_length_le (i j : Nat) (ls : List α) : (ls.slice i j).length ≤ ls.length := by
+theorem slice_length_le (i j : Nat) (ls : List α) : (slice i j ls).length ≤ ls.length := by
   simp only [slice, length_take, length_drop]; omega
 
 @[grind =]
 theorem slice_length (i j : Nat) (ls : List α) :
-    (ls.slice i j).length = min (ls.length - i) (j - i) := by
+    (slice i j ls).length = min (ls.length - i) (j - i) := by
   simp only [slice, length_take, length_drop]; omega
 
 @[simp, grind =]
 theorem getElem?_slice (i j k : Nat) (ls : List α)
   (h : j ≤ ls.length ∧ i + k < j) :
-  (ls.slice i j)[k]? = ls[i + k]? := by
+  (slice i j ls)[k]? = ls[i + k]? := by
   simp only [slice, getElem?_take, getElem?_drop]
   rw [ite_eq_left (by omega)]
 
 @[simp, grind =]
 theorem getElem!_slice [Inhabited α] (i j k : Nat) (ls : List α)
   (h : j ≤ ls.length ∧ i + k < j) :
-  (ls.slice i j)[k]! = ls[i + k]! := by
+  (slice i j ls)[k]! = ls[i + k]! := by
   simp only [getElem!_def, getElem?_slice i j k ls h]
 
 @[simp]
 theorem getElem_slice (i j k : Nat) (ls : List α)
   (h : j ≤ ls.length ∧ i + k < j) :
-  (ls.slice i j)[k]'(by rw [slice_length]; omega) = ls[i + k]'(by omega) := by
-  have hk : k < (ls.slice i j).length := by rw [slice_length]; omega
+  (slice i j ls)[k]'(by rw [slice_length]; omega) = ls[i + k]'(by omega) := by
+  have hk : k < (slice i j ls).length := by rw [slice_length]; omega
   have hik : i + k < ls.length := by omega
   have h1 := getElem?_slice i j k ls h
   rw [getElem?_eq_getElem hk, getElem?_eq_getElem hik] at h1
@@ -108,10 +109,10 @@ theorem mapM_RustM_length {α : Type w} {β : Type u} {f : α → Std.RustM β} 
       l'.length = l.length + acc.length := by
     induction l generalizing l' acc with
     | nil =>
-      simp only [mapM.loop, pure] at h
+      simp only [List.mapM.loop, pure] at h
       cases h; simp
     | cons hd tl ih =>
-      simp only [mapM.loop, Bind.bind] at h
+      simp only [List.mapM.loop, Bind.bind] at h
       cases hf : f hd with
       | ok v =>
         simp only [hf, Std.bind] at h
@@ -138,13 +139,13 @@ def setSlice! {α} (s : List α) (i : Nat) (s' : List α) : List α :=
 
 @[simp, grind =]
 theorem length_setSlice! {α} (s : List α) (i : Nat) (s' : List α) :
-  (s.setSlice! i s').length = s.length := by
+  (setSlice! s i s').length = s.length := by
   simp only [setSlice!, append_assoc, length_append, length_take, length_drop]
   omega
 
 theorem setSlice!_getElem?_prefix {α}
   (s : List α) (s' : List α) (i j : Nat) (h : j < i) :
-  (s.setSlice! i s')[j]? = s[j]? := by
+  (setSlice! s i s')[j]? = s[j]? := by
   simp only [setSlice!, append_assoc]
   by_cases hj : j < s.length
   · rw [getElem?_append_left (by simp only [length_take]; omega), getElem?_take]
@@ -154,7 +155,7 @@ theorem setSlice!_getElem?_prefix {α}
 
 theorem setSlice!_getElem?_middle {α}
   (s : List α) (s' : List α) (i j : Nat) (h : i ≤ j ∧ j - i < s'.length ∧ j < s.length) :
-  (s.setSlice! i s')[j]? = s'[j - i]? := by
+  (setSlice! s i s')[j]? = s'[j - i]? := by
   simp only [setSlice!, append_assoc]
   rw [getElem?_append_right (by simp only [length_take]; omega),
     getElem?_append_left (by simp only [length_take]; omega), getElem?_take]
@@ -165,7 +166,7 @@ theorem setSlice!_getElem?_middle {α}
 
 theorem setSlice!_getElem?_suffix {α}
   (s : List α) (s' : List α) (i j : Nat) (h : i + s'.length ≤ j) :
-  (s.setSlice! i s')[j]? = s[j]? := by
+  (setSlice! s i s')[j]? = s[j]? := by
   simp only [setSlice!, append_assoc]
   by_cases hj : j < s.length
   · rw [getElem?_append_right (by simp only [length_take]; omega),
@@ -178,24 +179,24 @@ theorem setSlice!_getElem?_suffix {α}
 
 theorem getElem_setSlice!_prefix {α}
   (s : List α) (s' : List α) (i j : Nat) (h : j < i ∧ j < s.length) :
-  (s.setSlice! i s')[j]'(by simp only [length_setSlice!]; exact h.2) = s[j] := by
-  have hj' : j < (s.setSlice! i s').length := by simp only [length_setSlice!]; exact h.2
+  (setSlice! s i s')[j]'(by simp only [length_setSlice!]; exact h.2) = s[j] := by
+  have hj' : j < (setSlice! s i s').length := by simp only [length_setSlice!]; exact h.2
   have h1 := setSlice!_getElem?_prefix s s' i j h.1
   rw [getElem?_eq_getElem hj', getElem?_eq_getElem h.2] at h1
   exact Option.some.inj h1
 
 theorem getElem_setSlice!_middle {α}
   (s : List α) (s' : List α) (i j : Nat) (h : i ≤ j ∧ j - i < s'.length ∧ j < s.length) :
-  (s.setSlice! i s')[j]'(by simp only [length_setSlice!]; exact h.2.2) = s'[j - i] := by
-  have hj' : j < (s.setSlice! i s').length := by simp only [length_setSlice!]; exact h.2.2
+  (setSlice! s i s')[j]'(by simp only [length_setSlice!]; exact h.2.2) = s'[j - i] := by
+  have hj' : j < (setSlice! s i s').length := by simp only [length_setSlice!]; exact h.2.2
   have h1 := setSlice!_getElem?_middle s s' i j h
   rw [getElem?_eq_getElem hj', getElem?_eq_getElem h.2.1] at h1
   exact Option.some.inj h1
 
 theorem getElem_setSlice!_suffix {α}
   (s : List α) (s' : List α) (i j : Nat) (h : i + s'.length ≤ j ∧ j < s.length) :
-  (s.setSlice! i s')[j]'(by simp only [length_setSlice!]; exact h.2) = s[j] := by
-  have hj' : j < (s.setSlice! i s').length := by simp only [length_setSlice!]; exact h.2
+  (setSlice! s i s')[j]'(by simp only [length_setSlice!]; exact h.2) = s[j] := by
+  have hj' : j < (setSlice! s i s').length := by simp only [length_setSlice!]; exact h.2
   have h1 := setSlice!_getElem?_suffix s s' i j h.1
   rw [getElem?_eq_getElem hj', getElem?_eq_getElem h.2] at h1
   exact Option.some.inj h1
@@ -207,4 +208,4 @@ theorem Inhabited_getElem_eq_getElem! {α} [Inhabited α] (l : List α) (i : Nat
 
 end
 
-end List
+end HaxLean.List

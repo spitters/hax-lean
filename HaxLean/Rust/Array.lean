@@ -117,7 +117,7 @@ theorem Array.getElem!_Usize_eq {α : Type u} [Inhabited α] {n : Usize} (v : Ar
 @[simp]
 abbrev Array.slice {α : Type u} {n : Usize} [Inhabited α] (v : Array α n) (i j : Nat) :
     List α :=
-  v.val.slice i j
+  HaxLean.List.slice i j v.val
 
 /-- Indexing: a panic when `i` is out of range. -/
 def Array.index_usize {α : Type u} {n : Usize} (v: Array α n) (i: Usize) : RustM α :=
@@ -153,7 +153,7 @@ def Array.set {α : Type u} {n : Usize} (v: Array α n) (i: Usize) (x: α) : Arr
 /-- `v` with position `i` replaced by the value of `x`, when `x` is `some`. -/
 def Array.set_opt {α : Type u} {n : Usize} (v: Array α n) (i: Usize) (x: Option α) :
     Array α n :=
-  ⟨ v.val.set_opt i.val x, by have := v.property; simp [*] ⟩
+  ⟨ HaxLean.List.set_opt v.val i.val x, by have := v.property; simp [*] ⟩
 
 @[simp, grind =]
 theorem Array.set_val_eq {α : Type u} {n : Usize} (v: Array α n) (i: Usize) (x: α) :
@@ -162,7 +162,7 @@ theorem Array.set_val_eq {α : Type u} {n : Usize} (v: Array α n) (i: Usize) (x
 
 @[simp, grind =]
 theorem Array.set_opt_val_eq {α : Type u} {n : Usize} (v: Array α n) (i: Usize) (x: Option α) :
-  (v.set_opt i x).val = v.val.set_opt i.val x := by
+  (v.set_opt i x).val = HaxLean.List.set_opt v.val i.val x := by
   simp [set_opt]
 
 @[grind =]
@@ -232,7 +232,7 @@ def core.clone.CloneArray {T : Type} (N : Usize)
 
 /-- `s` with its elements from position `i` onwards replaced by those of `s'`. -/
 def Array.setSlice! {α : Type u} {n} (s : Array α n) (i : Nat) (s' : List α) : Array α n :=
-  ⟨s.val.setSlice! i s', by rw [List.length_setSlice!]; exact s.property⟩
+  ⟨HaxLean.List.setSlice! s.val i s', by rw [List.length_setSlice!]; exact s.property⟩
 
 /-- `<[T; N] as Default>::default`. -/
 def core.default.DefaultArray.default {T : Type} (N : Usize)
@@ -296,7 +296,7 @@ def Array.to_slice_mut {α : Type u} {n : Usize} (a : Array α n) :
 def Array.subslice {α : Type u} {n : Usize} (a : Array α n) (r : core.ops.range.Range Usize) :
     RustM (Slice α) :=
   if r.start.val ≤ r.end.val ∧ r.end.val ≤ a.val.length then
-    ok ⟨ a.val.slice r.start.val r.end.val,
+    ok ⟨ HaxLean.List.slice r.start.val r.end.val a.val,
           Nat.le_trans (List.slice_length_le _ _ _) (Array.length_le_max a) ⟩
   else
     fail panic
@@ -307,7 +307,7 @@ def Array.update_subslice {α : Type u} {n : Usize} (a : Array α n)
     (r : core.ops.range.Range Usize) (s : Slice α) : RustM (Array α n) :=
   if h: r.start.val ≤ r.end.val ∧ r.end.val ≤ a.length ∧
       s.val.length = r.end.val - r.start.val then
-    ok ⟨ a.val.setSlice! r.start s.val, by rw [List.length_setSlice!]; exact a.property ⟩
+    ok ⟨ HaxLean.List.setSlice! a.val r.start s.val, by rw [List.length_setSlice!]; exact a.property ⟩
   else
     fail panic
 
