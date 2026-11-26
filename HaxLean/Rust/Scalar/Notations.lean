@@ -21,8 +21,9 @@ public meta import Lean
 /-!
 # Scalar literals
 
-`n#u32`, `n#i8`, … are the scalar literals of extracted code; `v#uscalar` and
-`v#iscalar` are the constructor patterns.
+`n#u32`, `n#i8`, … are the scalar literals of extracted code, scoped to `HaxLean.Aeneas.Std` so that
+they do not collide with Aeneas's literals of the same form; `v#uscalar` and `v#iscalar` are the
+constructor patterns.
 -/
 
 @[expose] public section
@@ -35,19 +36,19 @@ namespace Std
 
 open Lean Meta Elab Term PrettyPrinter
 
-macro:max x:term:max noWs "#u8"    : term => `(U8.ofNat $x (by first | decide | omega))
-macro:max x:term:max noWs "#u16"   : term => `(U16.ofNat $x (by first | decide | omega))
-macro:max x:term:max noWs "#u32"   : term => `(U32.ofNat $x (by first | decide | omega))
-macro:max x:term:max noWs "#u64"   : term => `(U64.ofNat $x (by first | decide | omega))
-macro:max x:term:max noWs "#u128"  : term => `(U128.ofNat $x (by first | decide | omega))
-macro:max x:term:max noWs "#usize" : term => `(Usize.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u8"    : term => `(U8.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u16"   : term => `(U16.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u32"   : term => `(U32.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u64"   : term => `(U64.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u128"  : term => `(U128.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#usize" : term => `(Usize.ofNat $x (by first | decide | omega))
 
-macro:max x:term:max noWs "#i8"    : term => `(I8.ofInt $x (by first | decide | omega))
-macro:max x:term:max noWs "#i16"   : term => `(I16.ofInt $x (by first | decide | omega))
-macro:max x:term:max noWs "#i32"   : term => `(I32.ofInt $x (by first | decide | omega))
-macro:max x:term:max noWs "#i64"   : term => `(I64.ofInt $x (by first | decide | omega))
-macro:max x:term:max noWs "#i128"  : term => `(I128.ofInt $x (by first | decide | omega))
-macro:max x:term:max noWs "#isize" : term => `(Isize.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i8"    : term => `(I8.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i16"   : term => `(I16.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i32"   : term => `(I32.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i64"   : term => `(I64.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i128"  : term => `(I128.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#isize" : term => `(Isize.ofInt $x (by first | decide | omega))
 
 @[app_unexpander U8.ofNat]
 meta def unexpU8ofNat : Unexpander | `($_ $n $_) => `($n#u8) | _ => throw ()

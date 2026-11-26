@@ -267,3 +267,36 @@ under `HaxLean.Aeneas` so that it does not clash with the Aeneas package. The al
 the only place where `Aeneas.*` names the vendored model. -/
 
 alias_namespace Aeneas => HaxLean.Aeneas
+
+/-! The scalar literals `n#u32`, `n#i8`, … are scoped to `HaxLean.Aeneas.Std`. The printed output
+opens the alias `Aeneas.Std`, which does not activate that scope, so the same literals are scoped
+to `Aeneas.Std` here as well, elaborating to the vendored model. -/
+
+namespace Aeneas.Std
+
+scoped macro:max x:term:max noWs "#u8"    : term =>
+  `(HaxLean.Aeneas.Std.U8.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u16"   : term =>
+  `(HaxLean.Aeneas.Std.U16.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u32"   : term =>
+  `(HaxLean.Aeneas.Std.U32.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u64"   : term =>
+  `(HaxLean.Aeneas.Std.U64.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#u128"  : term =>
+  `(HaxLean.Aeneas.Std.U128.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#usize" : term =>
+  `(HaxLean.Aeneas.Std.Usize.ofNat $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i8"    : term =>
+  `(HaxLean.Aeneas.Std.I8.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i16"   : term =>
+  `(HaxLean.Aeneas.Std.I16.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i32"   : term =>
+  `(HaxLean.Aeneas.Std.I32.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i64"   : term =>
+  `(HaxLean.Aeneas.Std.I64.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#i128"  : term =>
+  `(HaxLean.Aeneas.Std.I128.ofInt $x (by first | decide | omega))
+scoped macro:max x:term:max noWs "#isize" : term =>
+  `(HaxLean.Aeneas.Std.Isize.ofInt $x (by first | decide | omega))
+
+end Aeneas.Std
