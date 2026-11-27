@@ -19,17 +19,17 @@ Paths: `HL/` is `hax-lean/HaxLean/Rust/`, `HP` is `hax-lean/HaxLean/AeneasBacken
 * On the value of a successful run the two models agree for every name below: each
   vendored definition returns `ok r` exactly when the upstream one returns `ok r`, with the
   same `r` read through `UScalar.bv`, `UScalar.val`, `Array.val`. The comparison is a reading
-  of the definitions, not a theorem: upstream and vendored `Std` cannot be imported together
-  (the same names, different toolchains and dependencies).
+  of the definitions; the package catcrypt-aeneas imports both and proves the agreement of the
+  monad operations, loops, scalar, array and slice operations.
 * The result type differs: upstream `Result α := ITree RustEffect α`, irreducible, with
   `fail e` a `vis` node and `div := ITree.div`; vendored `RustM` is the inductive
   `ok | fail | div` with the flat order. `ok`, `bind` and `pure` correspond; a statement of
   the form "`f a = ok y` implies ..." transfers name by name, while a statement about
-  failure or divergence depends on the model. The map `RustM.toITree`
-  (`HaxLean/Rust/ITreeResult.lean`) is a monad morphism (`toITree_bind`) and injective;
-  `toITree_eq_ok_iff` states that `toITree x` is the leaf `ok y` exactly when `x = .ok y`,
-  and `loop_toITree_of_ok` that an `ok` run of the flat `loop` is an `ok` run of the upstream
-  `loop` on the image of the body.
+  failure or divergence depends on the model. The map `toUp` of catcrypt-aeneas
+  (`CatCryptAeneas.Agree`) from the flat `RustM` to upstream `RustM` is a monad morphism
+  (`toUp_bind`, `toUp_pure`) and injective; `toUp_eq_ok_iff` states that `toUp x` is `ok y`
+  exactly when `x = .ok y`, and `AgreesUp.loop` that the flat and upstream `loop` agree on
+  agreeing bodies.
 * Error kinds differ: upstream has seven (`assertionFailure`, `integerOverflow`,
   `divisionByZero`, `arrayOutOfBounds`, `maximumSizeExceeded`, `panic`, `undef`), the
   vendored model two (`panic`, `undef`), and every upstream failure of the names below is a
@@ -47,7 +47,7 @@ Paths: `HL/` is `hax-lean/HaxLean/Rust/`, `HP` is `hax-lean/HaxLean/AeneasBacken
 
 | name | vendored | upstream | comparison |
 |---|---|---|---|
-| `Result` | `HP:53`, `abbrev Result := RustM`; `RustM` inductive `ok \| fail \| div` (`HL/Primitives.lean:55-59`) | `AE/Primitives.lean:92`, `ITree RustEffect α`, irreducible | flat type against interaction tree; `ok` values correspond: `toITree_eq_ok_iff` (`HaxLean/Rust/ITreeResult.lean`) |
+| `Result` | `HP:53`, `abbrev Result := RustM`; `RustM` inductive `ok \| fail \| div` (`HL/Primitives.lean:55-59`) | `AE/Primitives.lean:92`, `ITree RustEffect α`, irreducible | flat type against interaction tree; `ok` values correspond: `toUp_eq_ok_iff` (catcrypt-aeneas, `CatCryptAeneas.Agree`) |
 | `Result.ok` / `ok` | `HP:56`, `RustM.ok` | `AE/Primitives.lean:95`, `.ret a` | same value |
 | `Result.fail` / `fail` | `HP:59`, `RustM.fail e` | `AE/Primitives.lean:102`, a `vis (.fail e)` node | failure on both sides; kinds differ (above) |
 | `Result.div` | `HP:62`, `RustM.div` | `AE/Primitives.lean:107`, `ITree.div` | divergence; bottom of the flat order against the coinductive order |
