@@ -4502,15 +4502,50 @@ def fnConstGenericParams (j fnData : Json) : List String :=
     let _ ← (p.getObjVal? "kind" >>= (·.getObjVal? "Const")).toOption
     (p.getObjVal? "name" >>= (·.getObjVal? "Plain") >>= (·.getObjValAs? String "name")).toOption
 
+/-- The const generic parameters of the hax `Impl` payload `impl` (`impl<const N: usize>`),
+    in declaration order (`fnConstGenericParams` on the `generics` of the `impl`). A method
+    of the `impl` takes them as explicit `usize` parameters before its own const generic
+    parameters. -/
+def implConstGenericParams (impl : Json) : List String :=
+  fnConstGenericParams impl impl
+
+/-- The const generic arguments among the hax generic arguments `gas`, in order, each a
+    literal `usize` or the variable of a const generic parameter of the caller
+    (`ConstRef`). `none` when one is neither form. -/
+def constGenericArgs? (gas : Array Json) : Option (List TExpr) :=
+  gas.toList.filterMap (fun ga => (ga.getObjVal? "Const").toOption) |>.mapM fun c =>
+    match extractConstLen c with
+    | some n => some (TExpr.mk (.lit (.int n)) (.uint .wsize))
+    | none => do
+      let r ← (c.getObjVal? "contents" >>= (·.getObjVal? "ConstRef")).toOption
+      let n ← (r.getObjVal? "id" >>= (·.getObjValAs? String "name")).toOption
+      pure (TExpr.mk (.var n) (.uint .wsize))
+
+/-- The const generic arguments of the `impl` a trait-method call resolves to: those of
+    the `generic_args` of the `Concrete` atom of `in_trait.impl`, which instantiate the
+    parameters of the `impl` block (`implConstGenericParams`). `none` for a call without
+    a `Concrete` atom or when an argument is neither form of `constGenericArgs?`. -/
+def traitImplCallConstArgs? (funJ : Json) : Option (List TExpr) := do
+  let gn ← ((decoratedContents funJ).getObjVal? "GlobalName").toOption
+  let item ← (gn.getObjVal? "item").toOption
+  let v ← (item.getObjVal? "value").toOption
+  let concrete ← (v.getObjVal? "in_trait" >>= (·.getObjVal? "impl") >>=
+    (·.getObjVal? "Concrete")).toOption
+  let cVal ← (concrete.getObjVal? "value").toOption
+  constGenericArgs? (((cVal.getObjValAs? (Array Json) "generic_args").toOption).getD #[])
+
 /-- The const generic arguments of a call whose callee `funJ` is a free function (a
-    `GlobalName` whose `def_id` has kind `Fn`) or a method declared by a trait (kind
-    `AssocFn` under a parent of kind `Trait`), in order, each a literal `usize` or the
+    `GlobalName` whose `def_id` has kind `Fn`), a method declared by a trait (kind
+    `AssocFn` under a parent of kind `Trait`) or a method of an inherent `impl` (kind
+    `AssocFn` under a parent of kind `Impl`), in order, each a literal `usize` or the
     variable of a const generic parameter of the caller (`ConstRef`); the explicit
     arguments the callee takes before its value parameters (`fnConstGenericParams`).
     The `generic_args` of a trait method are its own; those of its trait are under
     `in_trait`. A trait method resolved to a trait `impl` of the crate names a definition
     that takes the method's const generic parameters first, and one that stays a `Deps`
-    field is typed by its calls, so the field takes them first too.
+    field is typed by its calls, so the field takes them first too. The `generic_args`
+    of a method of an inherent `impl` are those of the `impl` followed by its own, the
+    order of the parameters of its definition (`implConstGenericParams`).
     `none` for any other callee or when an argument is neither form. -/
 def callConstGenericArgs? (funJ : Json) : Option (List TExpr) := do
   let gn ← ((decoratedContents funJ).getObjVal? "GlobalName").toOption
@@ -4521,17 +4556,12 @@ def callConstGenericArgs? (funJ : Json) : Option (List TExpr) := do
     | .ok c => (c.getObjVal? "value").toOption.getD c
     | _ => d
   let kind := (inner.getObjValAs? String "kind").toOption
-  let parentKind := (inner.getObjVal? "parent" >>= (·.getObjVal? "contents") >>=
-    (·.getObjVal? "value") >>= (·.getObjValAs? String "kind")).toOption
-  guard (kind == some "Fn" || (kind == some "AssocFn" && parentKind == some "Trait"))
-  let gas := ((v.getObjValAs? (Array Json) "generic_args").toOption).getD #[]
-  gas.toList.filterMap (fun ga => (ga.getObjVal? "Const").toOption) |>.mapM fun c =>
-    match extractConstLen c with
-    | some n => some (TExpr.mk (.lit (.int n)) (.uint .wsize))
-    | none => do
-      let r ← (c.getObjVal? "contents" >>= (·.getObjVal? "ConstRef")).toOption
-      let n ← (r.getObjVal? "id" >>= (·.getObjValAs? String "name")).toOption
-      pure (TExpr.mk (.var n) (.uint .wsize))
+  let parentKindJ := (inner.getObjVal? "parent" >>= (·.getObjVal? "contents") >>=
+    (·.getObjVal? "value") >>= (·.getObjVal? "kind")).toOption
+  let parentIsTrait := (parentKindJ.bind fun k => k.getStr?.toOption) == some "Trait"
+  let parentIsImpl := (parentKindJ.bind fun k => (k.getObjVal? "Impl").toOption).isSome
+  guard (kind == some "Fn" || (kind == some "AssocFn" && (parentIsTrait || parentIsImpl)))
+  constGenericArgs? (((v.getObjValAs? (Array Json) "generic_args").toOption).getD #[])
 
 /-- The names of the generic type parameters (`Param`, other than `_dyn`) a hax
     type mentions outside an associated-type projection (`Alias`). -/
@@ -4988,17 +5018,27 @@ where
       -- of the crate takes its modulus-tagged head (`fieldTaggedHead?`).
       if let some h := fieldTaggedHead? funJ args.length implMap then
         return .app h args
-      -- The const generic arguments of a free function or trait method outside `core`,
-      -- `std` and `alloc` (`f::<4>(x)`, `D::m::<N>(x)`) are its first explicit arguments
-      -- (`f 4 x`, `m N x`), as the definition or the `Deps` field takes them
-      -- (`callConstGenericArgs?`); any other callee with a const generic argument is
-      -- refused.
+      -- The const generic arguments of a free function, trait method or method of an
+      -- inherent `impl` outside `core`, `std` and `alloc` (`f::<4>(x)`, `D::m::<N>(x)`,
+      -- `S::<4>::m(x)`) are its first explicit arguments (`f 4 x`, `m N x`, `S_m 4 x`), as
+      -- the definition or the `Deps` field takes them (`callConstGenericArgs?`); any other
+      -- callee with a const generic argument is refused.
       let args ← if callHasConstGenericArg funJ && !builtinKrates.contains (callKrate funJ)
         then match callConstGenericArgs? funJ with
           | some cs => pure (cs ++ args)
           | none =>
             throw s!"unsupported construct: a call of `{funName}` with a const generic argument"
         else pure args
+      -- A trait-method call resolved to a method of a trait `impl` of the crate passes
+      -- the const generic arguments of the `impl` first, as the method's definition takes
+      -- the const generic parameters of its `impl` (`traitImplCallConstArgs?`).
+      let args ← match resolveTraitImplCall funJ implMap with
+        | none => pure args
+        | some _ => match traitImplCallConstArgs? funJ with
+          | some cs => pure (cs ++ args)
+          | none => throw (s!"unsupported construct: a call of `{funName}` through an `impl` " ++
+              "with a const generic argument that is neither a literal nor a const generic " ++
+              "parameter of the caller")
       -- A `Vec` passed through a `deref_mut` re-borrow is the `Vec` place
       -- itself (`tDerefMutArg`), so a write-back through the argument reaches
       -- its root variable.
@@ -6267,8 +6307,11 @@ def haxFnItemName (j fnData : Json) (collisions : List String) : String :=
     Returns `some (name, rawTExpr, processedTExpr, fnTypeInfo)` for Fn items.
     `rawTExpr` preserves types from hax JSON (for type extraction).
     `processedTExpr` has for-loop reconstruction and assign normalization applied
-    (types may be lost due to ImpExpr roundtrip, used for pipeline/rendering). -/
-partial def parseHaxItemTExpr (j : Json) (implMap : ImplSelfTypeMap := {}) :
+    (types may be lost due to ImpExpr roundtrip, used for pipeline/rendering).
+    `implConstParams` are the const generic parameters of the `impl` block of a method
+    (`implConstGenericParams`); they are its first parameters. -/
+partial def parseHaxItemTExpr (j : Json) (implMap : ImplSelfTypeMap := {})
+    (implConstParams : List String := []) :
     Except String (Option (String × TExpr × TExpr × FnTypeInfo)) := do
   let kind ← j.getObjVal? "kind"
   if let .ok fnData := kind.getObjVal? "Fn" then
@@ -6279,10 +6322,11 @@ partial def parseHaxItemTExpr (j : Json) (implMap : ImplSelfTypeMap := {}) :
     let defLike : Json := match fnData.getObjVal? "def" with
       | .ok d => d
       | _ => fnData
-    -- The const generic parameters are explicit `usize` parameters before the value
-    -- parameters, as in the hax engine; a call passes its const generic arguments
-    -- there (`callConstGenericArgs?`).
-    let constParams := fnConstGenericParams j fnData
+    -- The const generic parameters, those of the enclosing `impl` before the function's
+    -- own, are explicit `usize` parameters before the value parameters, as in the hax
+    -- engine; a call passes its const generic arguments there (`callConstGenericArgs?`,
+    -- `traitImplCallConstArgs?`).
+    let constParams := implConstParams ++ fnConstGenericParams j fnData
     let paramNames := constParams ++ match fnDefParams? defLike with
       | some params => extractParamNames params
       | none => []
@@ -6300,11 +6344,14 @@ partial def parseHaxItemTExpr (j : Json) (implMap : ImplSelfTypeMap := {}) :
     if sigTys.any haxTyHasParam then
       throw (s!"unsupported construct in `{name}`: a generic type parameter in the " ++
         "signature outside the trait-to-class emission (`--emit-classes`)")
-    -- A const generic parameter the function does not declare (one of an enclosing
-    -- `impl` or trait) is not a parameter of the definition.
-    if (sigTys.flatMap haxConstParamNames ++ haxConstParamNames bodyJ).any
-        (!constParams.contains ·) then
-      throw s!"unsupported construct in `{name}`: a const generic parameter"
+    -- A const generic parameter that neither the function nor its `impl` declares (one
+    -- of a trait, read in a provided method) is not a parameter of the definition.
+    let foreignConsts := ((sigTys.flatMap haxConstParamNames ++ haxConstParamNames bodyJ).filter
+      (!constParams.contains ·)).eraseDups.mergeSort (· ≤ ·)
+    unless foreignConsts.isEmpty do
+      throw (s!"unsupported construct in `{name}`: the const generic parameters " ++
+        s!"{foreignConsts} are declared neither by the function nor by its `impl` " ++
+        "(parameters of a trait or of another enclosing item)")
     if sigTys.any haxTyHasUnreadRef then
       throw (s!"unsupported construct in `{name}`: a reference type `Ref` of a shape the " ++
         "type reader does not read in the signature")
@@ -7534,9 +7581,9 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
   let fieldNewtypes := (implMap.fieldImpls.map fun e => (e.2.1, fieldReprTy e.2.2.2)).eraseDups
   -- Under `keepGoing` a refused item is recorded with the name of its
   -- definition and omitted; otherwise the refusal aborts the parse.
-  let tryItem (it : Json) (nm : String) : Except String
+  let tryItem (it : Json) (nm : String) (implConsts : List String) : Except String
       (Option (String × TExpr × TExpr × FnTypeInfo) × List (String × String)) :=
-    match parseHaxItemTExpr it implMap with
+    match parseHaxItemTExpr it implMap implConsts with
     | .ok r => .ok (r, [])
     | .error msg => if keepGoing then .ok (none, [(nm, msg)]) else .error msg
   let itemName (it : Json) : String :=
@@ -7567,7 +7614,7 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
       unless rk.isEmpty do
         refused := refused ++ rk
         continue
-      let (r?, rf) ← tryItem item (itemName item)
+      let (r?, rf) ← tryItem item (itemName item) []
       refused := refused ++ rf
       match r? with
       | some r =>
@@ -7635,6 +7682,7 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
                       refused := refused ++ rk
                       continue
                     let (r?, rf) ← tryItem implItem s!"{pfx sn iName}_{iName}"
+                      (implConstGenericParams impl)
                     refused := refused ++ rf
                     match r? with
                     | some (mName, raw, proc, ti) =>
@@ -7667,7 +7715,7 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
                     unless !isFnItem || implMap.traitImplMethods.any
                         (fun p => p.1 == iid && p.2.1 == m) do
                       continue
-                    let (r?, rf) ← tryItem implItem emitted
+                    let (r?, rf) ← tryItem implItem emitted (implConstGenericParams impl)
                     refused := refused ++ rf
                     match r? with
                     | some (mName, raw, proc, ti) =>

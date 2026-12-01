@@ -4733,9 +4733,13 @@ Two definitions with one emitted name are refused (`HaxAdapter.distinctDefNames`
 constants of one short name are qualified by their parents (`HaxAdapter.fnNameCollisions`).
 A const generic parameter of a function is its first explicit parameter, and a call of a
 free function or of a trait method passes its const generic arguments there; a trait method
-that stays a `Deps` field takes them as its first arguments. An indirect call, a call of
-another callee with a const generic argument, a const generic parameter the function does
-not declare, a struct expression with default field values, a reference type of an unread
+that stays a `Deps` field takes them as its first arguments. A method of an
+`impl<const N: usize>` block takes the const generic parameters of the `impl` before its
+own, and a call of it passes the const generic arguments of the `impl` there. An indirect
+call, a call of another callee with a const generic argument, a const generic parameter
+that neither the function nor its `impl` declares, a const generic argument that is neither
+a literal nor a parameter of the caller, a struct expression with default field values, a
+reference type of an unread
 shape and an `unsafe` block are refused. After the pipeline, a fold accumulator bound
 nowhere that the first iteration may read (`freeFoldAccums`), a binding the canonicalization keeps because it is read
 (`Canonicalize.canonicalizeRefusals`) and a `validateExtraction` warning refuse their
@@ -4832,10 +4836,12 @@ def implMethodFunJ (iid : Nat) : Json :=
     ("info", Json.mkObj [("variant", defIdJ "k" [("TypeNs", "S")])]),
     ("fields", Json.arr #[]), ("base", Json.mkObj [("DefaultFields", Json.arr #[])])])]))
   "unsupported construct: a struct expression of `S` with default field values"
--- A function reading its const generic parameter `N`.
+-- A function reading a const generic parameter `N` that it does not declare.
 #guard match parseHaxItemTExpr (fnJ [] (nodeJ u32J (Json.mkObj [("ConstParam", Json.mkObj [
     ("param", Json.mkObj [("index", Json.num 0), ("name", Json.str "N")])])]))) with
-  | .error e => e == "unsupported construct in `unknown_fn`: a const generic parameter"
+  | .error e => e == "unsupported construct in `unknown_fn`: the const generic parameters " ++
+      "[N] are declared neither by the function nor by its `impl` (parameters of a trait " ++
+      "or of another enclosing item)"
   | .ok _ => false
 
 /-- The node of a read of the const generic parameter `n`. -/
@@ -4912,6 +4918,154 @@ def constGenFnJ : Json :=
 #guard parseHaxType (tyJ (Json.mkObj [("Array", Json.mkObj [("value", Json.mkObj [
     ("generic_args", Json.arr #[Json.mkObj [("Type", tyJ (Json.mkObj [("Uint", Json.str "U8")]))],
       constLitArgJ 4])])])])) == .array (.uint .w8) 4
+
+/-- `fn f<const N: usize>(x: u32) -> u32 { body }`. -/
+def constGenCallerJ (body : Json) : Json :=
+  Json.mkObj [("kind", Json.mkObj [("Fn", Json.mkObj [
+    ("generics", Json.mkObj [("params", Json.arr #[Json.mkObj [
+      ("name", Json.mkObj [("Plain", Json.mkObj [("name", Json.str "N")])]),
+      ("kind", Json.mkObj [("Const", Json.mkObj [])])]])]),
+    ("def", Json.mkObj [
+      ("params", Json.arr #[Json.mkObj [("pat", bindPatJ "x"), ("ty", u32J)]]),
+      ("ret", u32J), ("body", body)])])])]
+
+/-- The `generics` of an item with the const generic parameters `consts`. -/
+def constGenericsJ (consts : List String) : Json :=
+  Json.mkObj [("params", Json.arr (consts.map fun n => Json.mkObj [
+    ("name", Json.mkObj [("Plain", Json.mkObj [("name", Json.str n)])]),
+    ("kind", Json.mkObj [("Const", Json.mkObj [])])]).toArray)]
+
+/-- The method item `fn m(x: u32) -> u32 { body }` of an `impl`. -/
+def implMethodItemJ (body : Json) : Json :=
+  Json.mkObj [("ident", Json.arr #[Json.str "m"]),
+    ("kind", Json.mkObj [("Fn", Json.mkObj [("def", Json.mkObj [
+      ("params", Json.arr #[Json.mkObj [("pat", bindPatJ "x"), ("ty", u32J)]]),
+      ("ret", u32J), ("body", body)])])])]
+
+/-- The inherent `impl<const c₁: usize, …> S { fn m(x: u32) -> u32 { body } }` with
+    interning id 3. -/
+def constInherentImplJ (consts : List String) (body : Json) : Json :=
+  Json.mkObj [
+    ("owner_id", Json.mkObj [("contents", Json.mkObj [
+      ("id", Json.num 3), ("value", Json.mkObj [("is_local", Json.bool true)])])]),
+    ("kind", Json.mkObj [("Impl", Json.mkObj [
+      ("generics", constGenericsJ consts), ("of_trait", Json.null),
+      ("self_ty", adtJ "k" "S" []), ("items", Json.arr #[implMethodItemJ body])])])]
+
+/-- The call `S::<gas>::m(x)` of the method `m` of the inherent `impl` with interning
+    id 3. The generic arguments of the callee are those of the `impl`. -/
+def inherentConstCallJ (gas : List Json) : Json :=
+  nodeJ u32J (Json.mkObj [("Call", Json.mkObj [
+    ("fun", nodeJ (tyJ (Json.str "Never")) (Json.mkObj [("GlobalName", Json.mkObj [
+      ("item", Json.mkObj [("value", Json.mkObj [
+        ("def_id", Json.mkObj [("contents", Json.mkObj [("value", Json.mkObj [
+          ("krate", Json.str "k"), ("kind", Json.str "AssocFn"),
+          ("path", Json.arr #[Json.mkObj [("data", Json.str "Impl")], defIdSeg "ValueNs" "m"]),
+          ("parent", Json.mkObj [("contents", Json.mkObj [("id", Json.num 3),
+            ("value", Json.mkObj [("kind", Json.mkObj [("Impl", Json.mkObj [
+              ("of_trait", Json.bool false)])])])])])])])]),
+        ("generic_args", Json.arr gas.toArray)])])])])),
+    ("args", Json.arr #[varJ u32J "x"])])])
+
+/-- The trait `impl<const c₁: usize, …> Tr for S { fn m(x: u32) -> u32 { body } }` with
+    interning id 5. -/
+def constTraitImplJ (consts : List String) (body : Json) : Json :=
+  Json.mkObj [
+    ("owner_id", Json.mkObj [("contents", Json.mkObj [
+      ("id", Json.num 5), ("value", Json.mkObj [("is_local", Json.bool true)])])]),
+    ("kind", Json.mkObj [("Impl", Json.mkObj [
+      ("generics", constGenericsJ consts),
+      ("of_trait", Json.mkObj [("value", Json.mkObj [("def_id",
+        resolvedDefId [defIdSeg "TypeNs" "Tr"])])]),
+      ("self_ty", adtJ "k" "S" []), ("items", Json.arr #[implMethodItemJ body])])])]
+
+/-- The call `<S as Tr>::m(x)` resolved to the `impl` with interning id 5 at the generic
+    arguments `implGas`, which are under the `Concrete` atom of `in_trait.impl`. -/
+def traitImplConstCallJ (implGas : List Json) : Json :=
+  nodeJ u32J (Json.mkObj [("Call", Json.mkObj [
+    ("fun", nodeJ (tyJ (Json.str "Never")) (Json.mkObj [("GlobalName", Json.mkObj [
+      ("item", Json.mkObj [("value", Json.mkObj [
+        ("def_id", Json.mkObj [("contents", Json.mkObj [("value", Json.mkObj [
+          ("krate", Json.str "k"), ("kind", Json.str "AssocFn"),
+          ("path", Json.arr #[defIdSeg "TypeNs" "Tr", defIdSeg "ValueNs" "m"]),
+          ("parent", Json.mkObj [("contents", Json.mkObj [("value", Json.mkObj [
+            ("kind", Json.str "Trait")])])])])])]),
+        ("generic_args", Json.arr #[]),
+        ("in_trait", Json.mkObj [("impl", Json.mkObj [("Concrete", Json.mkObj [
+          ("value", Json.mkObj [
+            ("def_id", Json.mkObj [("contents", Json.mkObj [("id", Json.num 5)])]),
+            ("generic_args", Json.arr implGas.toArray)])])])])])])])])),
+    ("args", Json.arr #[varJ u32J "x"])])])
+
+/-- The names, parameter names and erased bodies of the definitions of the export `j`;
+    `none` when the export is refused. -/
+def implDefs (j : Json) : Option (List (String × List String × ImpExpr)) :=
+  match parseHaxFileWithTExpr j with
+  | .ok (_, tis, _, proc) =>
+    let ps (n : String) : List String := match tis.lookup n with
+      | some ti => ti.paramTypes.map Prod.fst
+      | none => []
+    some (proc.map fun (p : String × TExpr) => (p.1, ps p.1, p.2.erase))
+  | .error _ => none
+
+/-- The parameter names `ps` with the erased body of a definition: `body` under the
+    rebinding of each parameter. -/
+def defOf (ps : List String) (body : ImpExpr) : List String × ImpExpr :=
+  (ps, ps.foldr (fun p acc => .letBind p (.var p) acc) body)
+
+/-- The refusal of the export `j`; `none` when it is translated. -/
+def implRefusal (j : Json) : Option String :=
+  match parseHaxFileWithTExpr j with
+  | .ok _ => none
+  | .error e => some e
+
+-- The method `m` of `impl<const N: usize> S` is `S_m N x`, and the call `S::<4>::m(x)` is
+-- `S_m 4 x`; in a function generic over `N`, `S::<N>::m(x)` is `S_m N x`.
+#guard implDefs (Json.arr #[constInherentImplJ ["N"] (constParamJ "N"),
+    fnJ ["x"] (inherentConstCallJ [constLitArgJ 4])]) ==
+  some [("S_m", defOf ["N", "x"] (.var "N")),
+    ("unknown_fn", defOf ["x"] (.app "S_m" [.lit (.int 4), .var "x"]))]
+#guard implDefs (Json.arr #[constInherentImplJ ["N"] (constParamJ "N"),
+    constGenCallerJ (inherentConstCallJ [constRefArgJ "N"])]) ==
+  some [("S_m", defOf ["N", "x"] (.var "N")),
+    ("unknown_fn", defOf ["N", "x"] (.app "S_m" [.var "N", .var "x"]))]
+-- The parameter `N` of the `impl` has the type `usize`.
+#guard match parseHaxFileWithTExpr (Json.arr #[constInherentImplJ ["N"] (constParamJ "N")]) with
+  | .ok (_, tis, _, _) =>
+    match tis.lookup "S_m" with
+    | some ti => ti.paramTypes == [("N", .uint .wsize), ("x", .uint .w32)]
+    | none => false
+  | .error _ => false
+-- The const generic parameters of the `impl` come before those of the method.
+#guard match parseHaxItemTExpr constGenFnJ {} ["M"] with
+  | .ok (some (_, _, _, ti)) => ti.paramTypes.map (·.1) == ["M", "N", "x"]
+  | _ => false
+-- A method of an `impl` without const generic parameters, and its call, take none.
+#guard implDefs (Json.arr #[constInherentImplJ [] (varJ u32J "x"),
+    fnJ ["x"] (inherentConstCallJ [])]) ==
+  some [("S_m", defOf ["x"] (.var "x")), ("unknown_fn", defOf ["x"] (.app "S_m" [.var "x"]))]
+-- The method `m` of `impl<const N: usize> Tr for S` is `Tr_m N x`, and its call resolved
+-- to the `impl` at `4` is `Tr_m 4 x`; without const generic parameters both take none.
+#guard implDefs (Json.arr #[constTraitImplJ ["N"] (constParamJ "N"),
+    fnJ ["x"] (traitImplConstCallJ [constLitArgJ 4])]) ==
+  some [("Tr_m", defOf ["N", "x"] (.var "N")),
+    ("unknown_fn", defOf ["x"] (.app "Tr_m" [.lit (.int 4), .var "x"]))]
+#guard implDefs (Json.arr #[constTraitImplJ [] (varJ u32J "x"),
+    fnJ ["x"] (traitImplConstCallJ [])]) ==
+  some [("Tr_m", defOf ["x"] (.var "x")), ("unknown_fn", defOf ["x"] (.app "Tr_m" [.var "x"]))]
+-- A method reading a const generic parameter that neither it nor its `impl` declares.
+#guard implRefusal (Json.arr #[constInherentImplJ ["N"] (constParamJ "K")]) ==
+  some ("unsupported construct in `m`: the const generic parameters [K] are declared neither " ++
+    "by the function nor by its `impl` (parameters of a trait or of another enclosing item)")
+-- A const generic argument that is neither a literal nor a const generic parameter of the
+-- caller, of the `impl` of a resolved trait-method call and of an inherent method call.
+#guard implRefusal (Json.arr #[constTraitImplJ ["N"] (constParamJ "N"),
+    fnJ ["x"] (traitImplConstCallJ [Json.mkObj [("Const", Json.mkObj [])]])]) ==
+  some ("unsupported construct: a call of `m` through an `impl` with a const generic " ++
+    "argument that is neither a literal nor a const generic parameter of the caller")
+#guard implRefusal (Json.arr #[constInherentImplJ ["N"] (constParamJ "N"),
+    fnJ ["x"] (inherentConstCallJ [Json.mkObj [("Const", Json.mkObj [])]])]) ==
+  some "unsupported construct: a call of `m` with a const generic argument"
 
 /-- `impl<const N: usize> Clone for u32 { fn clone() -> u32 { N } }`: an `impl` of a `core`
     trait, whose method reads a const generic parameter of the `impl`. -/
