@@ -526,6 +526,14 @@ structure ImplSelfTypeMap where
       not canonical, keyed by its interning id (`buildFieldReprMap`); an `impl`
       without an entry is canonical (`fieldReprOf`). -/
   fieldReprs : List (Nat × FieldImplRepr) := []
+  /-- For each function of the export whose body uses a type parameter in the
+      function-item type of a callee, keyed by its leaf name: its type parameters
+      in order (`none` for a method of an `impl` and for a leaf name several
+      functions share), and the `Deps` fields its body reaches through type
+      parameters, each with the type parameters it is reached at
+      (`buildDictReach`). The check of a body with several trait dictionaries
+      (`dictConflict?`) follows a call of such a function to those fields. -/
+  dictReach : List (String × Option (List String) × List (String × List String)) := []
   deriving Inhabited
 
 /-- Map from newtype struct name (e.g. `"VectorCommitment"`) to its
@@ -4542,13 +4550,122 @@ partial def haxTyParamNames : Json → List String
     `C::group_mul(a, b)` (the `Self` of the trait reference) or in
     `blind::<C>(m)` (a generic argument). `haxTyHasParam` does not look into a
     `FnDef`: a value of a parameter type has a node of that type of its own. A
-    trait method called through a parameter is a `Deps` field, so one parameter
-    per body is translated; two would be read as one `Deps` instance. -/
+    trait method called through a parameter is a `Deps` field; a body with
+    several such parameters is translated when no field is reached at two of
+    them (`dictConflict?`). -/
 partial def fnDefParamNames : Json → List String
   | .obj kvs => kvs.toList.flatMap fun (k, v) =>
     if k == "FnDef" then haxTyParamNames v else fnDefParamNames v
   | .arr xs => xs.toList.flatMap fnDefParamNames
   | _ => []
+
+/-- A use of type parameters in the function-item type (`FnDef`) of a callee.
+
+    * `leaf` is the last segment of the callee's `def_id` path, `?` when the type
+      has none.
+    * `bound` says that the callee is a trait method called through a bound: its
+      `in_trait` reference has an `impl` atom other than `Concrete`. Such a call
+      is a `Deps` field of the name `leaf`.
+    * `args` are the callee's type arguments in order: the name of a type
+      parameter of the caller, or `#` followed by the JSON of any other type.
+    * `params` are the type parameters the function-item type mentions outside an
+      associated-type projection (`haxTyParamNames`), without duplicates. -/
+structure DictUse where
+  leaf : String
+  bound : Bool
+  args : List String
+  params : List String
+  deriving Inhabited, BEq, Repr
+
+/-- The use of type parameters of the payload `fd` of a `FnDef` type; `none` when
+    the callee has no type argument and its type mentions no type parameter. -/
+def dictUseOfFnDef (fd : Json) : Option DictUse :=
+  let item := (fd.getObjVal? "item").toOption.getD .null
+  let v := (item.getObjVal? "value").toOption.getD item
+  let leaf : Option String := do
+    let d ← (v.getObjVal? "def_id").toOption
+    let inner := match d.getObjVal? "contents" with
+      | .ok c => (c.getObjVal? "value").toOption.getD c
+      | _ => d
+    let segs ← (inner.getObjValAs? (Array Json) "path").toOption
+    let data ← (← segs.back?).getObjVal? "data" |>.toOption
+    (data.getObjValAs? String "ValueNs").toOption <|> (data.getObjValAs? String "TypeNs").toOption
+  let bound := match v.getObjVal? "in_trait" >>= (·.getObjVal? "impl") with
+    | .ok i => (i.getObjVal? "Concrete").toOption.isNone
+    | _ => false
+  let args := ((v.getObjValAs? (Array Json) "generic_args").toOption.getD #[]).toList.filterMap
+    fun ga => (ga.getObjVal? "Type").toOption.map fun t =>
+      let k := (t.getObjVal? "value").toOption.getD t
+      match (k.getObjVal? "Param" >>= (·.getObjValAs? String "name")).toOption with
+      | some p => p
+      | none => "#" ++ t.compress
+  let params := (haxTyParamNames fd).eraseDups
+  if args.isEmpty && params.isEmpty then none
+  else some { leaf := leaf.getD "?", bound, args, params }
+
+/-- The uses of type parameters in the function-item types of the callees of a hax
+    function body (`dictUseOfFnDef`). The parameters of these uses are those of
+    `fnDefParamNames`. -/
+partial def dictUses : Json → List DictUse
+  | .obj kvs => kvs.toList.flatMap fun (k, v) =>
+    if k == "FnDef" then (dictUseOfFnDef v).toList else dictUses v
+  | .arr xs => xs.toList.flatMap dictUses
+  | _ => []
+
+/-- The `Deps` fields a body with the uses `uses` reaches through type parameters,
+    each with the instance it is reached at: the list of the caller's type
+    parameters that select it.
+
+    * A trait method called through a bound, and a callee without an entry in
+      `table` (an external or opaque function), is the field of its leaf name at
+      the type parameters its function-item type mentions.
+    * A callee with an entry in `table` reaches the fields of the entry, each at
+      its instance with the callee's type parameters replaced by the call's type
+      arguments, by position. An argument other than a type parameter stays in
+      the instance as its `#` form, so two concrete types give two instances.
+      Where the positions are not known (`none` in the entry, a different number
+      of type arguments, an instance of the entry that is not made of the callee's
+      type parameters), the instance is one opaque element that names the callee,
+      its type arguments and the parameters of the call. -/
+def dictReached (table : List (String × Option (List String) × List (String × List String)))
+    (uses : List DictUse) : List (String × List String) :=
+  (uses.flatMap fun u =>
+    match (if u.bound then none else table.find? (·.1 == u.leaf)) with
+    | none => if u.params.isEmpty then [] else [(u.leaf, u.params)]
+    | some (_, tps?, reach) =>
+      let opaqueInst := ["#" ++ u.leaf ++ "<" ++ ", ".intercalate u.args ++ ">[" ++
+        ", ".intercalate u.params ++ "]"]
+      reach.map fun (m, inst) =>
+        match tps? with
+        | some tps =>
+          if tps.length == u.args.length && inst.all tps.contains then
+            (m, inst.map fun x => ((tps.zip u.args).lookup x).getD x)
+          else (m, opaqueInst)
+        | none => (m, opaqueInst)).eraseDups
+
+/-- A `Deps` field reached at two instances, with both: the one field would stand
+    for two functions. -/
+def dictConflict? (reached : List (String × List String)) :
+    Option (String × List String × List String) :=
+  reached.findSome? fun (m, i) =>
+    (reached.find? fun (m', i') => m' == m && i' != i).map fun (_, i') => (m, i, i')
+
+/-- The refusal of the function `name` for the `Deps` field `m` reached at the
+    instances `i` and `i'`. It names a type parameter of each instance that the
+    other lacks, when both have one. -/
+def dictConflictMsg (name m : String) (i i' : List String) : String :=
+  let isParam (s : String) : Bool := !s.startsWith "#"
+  let tail := " outside the trait-to-class emission (`--emit-classes`); the two would be " ++
+    "read as one `Deps` field"
+  match i.find? (fun p => isParam p && !i'.contains p),
+      i'.find? (fun q => isParam q && !i.contains q) with
+  | some p, some q =>
+    let (p, q) := if p < q then (p, q) else (q, p)
+    s!"unsupported construct in `{name}`: the type parameters `{p}` and `{q}` are both " ++
+      s!"used as trait dictionaries of `{m}`" ++ tail
+  | _, _ =>
+    s!"unsupported construct in `{name}`: `{m}` is reached at two instances of the type " ++
+      "parameters used as trait dictionaries" ++ tail
 
 /-- The refusal of a construct of a hax function body that the typed parse does
     not translate, found by one walk of the body JSON:
@@ -6191,11 +6308,12 @@ partial def parseHaxItemTExpr (j : Json) (implMap : ImplSelfTypeMap := {}) :
     if sigTys.any haxTyHasUnreadRef then
       throw (s!"unsupported construct in `{name}`: a reference type `Ref` of a shape the " ++
         "type reader does not read in the signature")
-    let dictParams := (fnDefParamNames bodyJ).eraseDups
-    if dictParams.length ≥ 2 then
-      throw (s!"unsupported construct in `{name}`: the type parameters {dictParams} are " ++
-        "used as trait dictionaries outside the trait-to-class emission (`--emit-classes`); " ++
-        "their trait methods would be read as one `Deps` instance")
+    -- Each trait method called through a type parameter is a `Deps` field. With
+    -- several such parameters, a field reached at two of them is refused.
+    let bodyDictUses := (dictUses bodyJ).eraseDups
+    if (bodyDictUses.flatMap (·.params)).eraseDups.length ≥ 2 then
+      if let some (m, i, i') := dictConflict? (dictReached implMap.dictReach bodyDictUses) then
+        throw (dictConflictMsg name m i i')
     if let some msg := bodyRefusal? none false bodyJ then
       throw s!"{msg} (in `{name}`)"
     let body ← parseHaxTExpr bodyJ implMap
@@ -6474,6 +6592,75 @@ def fnItemIsOpaque (opaqueFns : List String) (it : Json) (emitted : String) : Bo
   fnItemIsHaxOpaque it ||
     (it.getObjVal? "kind" >>= (·.getObjVal? "Fn")).toOption.any fun fd =>
       opaqueFns.contains emitted || opaqueFns.contains (haxFnItemName it fd [])
+
+/-- The functions of the items `items` whose bodies use type parameters in the
+    function-item types of their callees, each with its leaf name, its type
+    parameters in order (`none` for a method of an `impl`, whose `impl` has type
+    parameters of its own) and those uses (`dictUses`), recursing into `Mod`
+    sub-items and `impl` blocks. An opaque function (`fnItemIsOpaque`, by its Rust
+    name) is left out: a call of it is a `Deps` field. -/
+partial def collectDictFns (opaqueFns : List String) (inImpl : Bool) (items : List Json) :
+    List (String × Option (List String) × List DictUse) :=
+  items.flatMap fun it =>
+    match (it.getObjVal? "kind").toOption with
+    | none => []
+    | some kindJ =>
+      match kindJ.getObjVal? "Fn" with
+      | .ok fd =>
+        let leaf := haxFnItemName it fd []
+        if fnItemIsOpaque opaqueFns it leaf then [] else
+        let defLike := (fd.getObjVal? "def").toOption.getD fd
+        let uses := match defLike.getObjVal? "body" with
+          | .ok b => (dictUses (thirBodyExpr b)).eraseDups
+          | _ => []
+        if uses.isEmpty then [] else
+        let gens := (fd.getObjVal? "generics").toOption <|> (it.getObjVal? "generics").toOption
+        let ps := (gens.bind fun g => (g.getObjValAs? (Array Json) "params").toOption).getD #[]
+        let tps := ps.toList.filterMap fun p => do
+          let _ ← (p.getObjVal? "kind" >>= (·.getObjVal? "Type")).toOption
+          (p.getObjVal? "name" >>= (·.getObjVal? "Plain") >>=
+            (·.getObjValAs? String "name")).toOption
+        [(leaf, if inImpl then none else some tps, uses)]
+      | _ =>
+        match kindJ.getObjVal? "Mod" with
+        | .ok (.arr modData) =>
+          match (modData[1]? : Option Json) with
+          | some (.arr subItems) => collectDictFns opaqueFns inImpl subItems.toList
+          | _ => []
+        | .ok modData =>
+          match modData.getObjValAs? (Array Json) "items" with
+          | .ok subItems => collectDictFns opaqueFns inImpl subItems.toList
+          | _ => []
+        | _ =>
+          match kindJ.getObjVal? "Impl" >>= (·.getObjValAs? (Array Json) "items") with
+          | .ok implItems => collectDictFns opaqueFns true implItems.toList
+          | _ => []
+
+/-- The table `ImplSelfTypeMap.dictReach` of the functions `fns`
+    (`collectDictFns`): each leaf name with the `Deps` fields its functions reach
+    through type parameters (`dictReached`), closed under the calls among the
+    functions. The functions of one leaf name are merged, without positions. The
+    iteration starts from the empty reach and stops when no entry grows; the
+    instances are lists over the finitely many type parameters and opaque
+    elements of the functions, so it stops. -/
+partial def buildDictReach (fns : List (String × Option (List String) × List DictUse)) :
+    List (String × Option (List String) × List (String × List String)) :=
+  let merged : List (String × Option (List String) × List DictUse) :=
+    (fns.map (·.1)).eraseDups.map fun l =>
+      match fns.filter (·.1 == l) with
+      | [(_, tps, us)] => (l, tps, us)
+      | ds => (l, none, ds.flatMap fun (_, _, us) => us)
+  let size (t : List (String × Option (List String) × List (String × List String))) : Nat :=
+    (t.map fun (_, _, r) => r.length).sum
+  let rec loop (t : List (String × Option (List String) × List (String × List String))) :
+      List (String × Option (List String) × List (String × List String)) :=
+    let t' := merged.map fun (l, tps, us) =>
+      let old : List (String × List String) := match t.find? (·.1 == l) with
+        | some (_, _, r) => r
+        | none => []
+      (l, tps, (old ++ dictReached t us).eraseDups)
+    if size t' == size t then t else loop t'
+  loop (merged.map fun (l, tps, _) => (l, tps, []))
 
 /-- The methods every trait `impl` block of the extracted crate defines, as
     `(impl interning id, trait short name, self-type short name, method name)`,
@@ -7313,7 +7500,12 @@ def distinctDefNames {α β : Type} (parsed : List (String × α × TExpr × β)
     A function under `#[hax_lib::opaque]`, or whose emitted or Rust name is in
     `opaqueFns` (`fnItemIsOpaque`), contributes no definition and its body is not
     parsed: its calls call the field of its emitted name of the generated `Deps`
-    class. -/
+    class.
+
+    A function with several type parameters used as trait dictionaries is
+    translated when no `Deps` field is reached at two instances of them, in its
+    body or through the functions it calls (`buildDictReach`, `dictConflict?`);
+    otherwise it is refused, naming the field. -/
 partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNames := [])
     (resolveTraitImpls : Bool := true) (traitImplConsts : Bool := false)
     (nominalKrates : List String := []) (keepGoing : Bool := false)
@@ -7335,7 +7527,10 @@ partial def parseHaxFileWithTExprReport (j : Json) (structFields : StructFieldNa
       traitImplConsts := if traitImplConsts then buildTraitImplConstMap j else []
       localBoundConstCalls := traitImplConsts, nominalKrates := nominalKrates
       fieldImpls := buildFieldImplMap j (buildNewtypeMap j)
-      fieldReprs := buildFieldReprMap j (buildNewtypeMap j) }
+      fieldReprs := buildFieldReprMap j (buildNewtypeMap j)
+      dictReach := match j with
+        | .arr items => buildDictReach (collectDictFns opaqueFns false items.toList)
+        | _ => [] }
   let fieldNewtypes := (implMap.fieldImpls.map fun e => (e.2.1, fieldReprTy e.2.2.2)).eraseDups
   -- Under `keepGoing` a refused item is recorded with the name of its
   -- definition and omitted; otherwise the refusal aborts the parse.

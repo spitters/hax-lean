@@ -4318,9 +4318,11 @@ namespace PatternTranslations
 The typed parse translates these constructs following the hax engine's THIR
 import: a guarded arm by nesting the arms after it (`HaxAdapter.tGuardedMatch`),
 `if let` and `let`-`else` as two-arm matches, and a struct pattern by a variable
-destructured through field projections (`HaxAdapter.lowerStructPats`). A type
-parameter used only as a trait dictionary is translated outside the
-trait-to-class emission (`HaxAdapter.fnDefParamNames`). Under the keep-going mode
+destructured through field projections (`HaxAdapter.lowerStructPats`). Type
+parameters used only as trait dictionaries are translated outside the
+trait-to-class emission; a `Deps` field reached at two of them, in the body or
+through a called function of the export, is refused (`HaxAdapter.dictUses`,
+`HaxAdapter.dictConflict?`, `HaxAdapter.buildDictReach`). Under the keep-going mode
 a refused function and its callers are omitted and reported
 (`HaxAdapter.parseHaxFileWithTExprReport`). -/
 
@@ -4525,10 +4527,121 @@ def dictCallJ (ps : List String) : Json :=
 
 -- `C::gen()` with one type parameter `C` used as a trait dictionary is translated.
 #guard (itemBody (fnJ [] (dictCallJ ["C"]))).isSome
--- Two type parameters used as dictionaries are refused.
-#guard match parseHaxItemTExpr (fnJ [] (dictCallJ ["C", "G"])) with
-  | .error e => e.startsWith "unsupported construct in `unknown_fn`: the type parameters"
-  | .ok _ => false
+-- One callee that takes two type parameters is one `Deps` field at one instance.
+#guard (itemBody (fnJ [] (dictCallJ ["C", "G"]))).isSome
+
+/-- The item reference of a callee of the crate `k` with the path `segs`, the type
+    arguments `tys` and the trait reference `inTrait`. -/
+def dictItemJ (segs : List (String × String)) (tys : List String) (inTrait : Json) : Json :=
+  Json.mkObj [("value", Json.mkObj [("def_id", defIdJ "k" segs),
+    ("generic_args", Json.arr (tys.map fun p => Json.mkObj [("Type", paramTyJ p)]).toArray),
+    ("in_trait", inTrait)])]
+
+/-- A call without arguments of the callee `item`; its function-item type holds `item`. -/
+def itemCallJ (item : Json) : Json :=
+  nodeJ u32J (Json.mkObj [("Call", Json.mkObj [
+    ("fun", nodeJ (tyJ (Json.mkObj [("FnDef", Json.mkObj [("item", item)])]))
+      (Json.mkObj [("GlobalName", Json.mkObj [("item", item)])])),
+    ("args", Json.arr #[])])])
+
+/-- `P::m()`: the method `m` of the trait `k::Tr`, called through the bound of the
+    type parameter `p`. -/
+def boundCallJ (p m : String) : Json :=
+  itemCallJ (dictItemJ [("TypeNs", "Tr"), ("ValueNs", m)] [] (Json.mkObj [
+    ("trait", Json.mkObj [("value", Json.mkObj [("value", Json.mkObj [
+      ("generic_args", Json.arr #[Json.mkObj [("Type", paramTyJ p)]])])])]),
+    ("impl", Json.mkObj [("LocalBound", Json.mkObj [])])]))
+
+/-- `f::<tys>()` for the function `f` of the crate `k`. -/
+def genericCallJ (f : String) (tys : List String) : Json :=
+  itemCallJ (dictItemJ [("ValueNs", f)] tys .null)
+
+/-- The refusal of the function `f` for the `Deps` field `m` reached at the type
+    parameters `p` and `q`. -/
+def dictRefusal (f p q m : String) : String :=
+  s!"unsupported construct in `{f}`: the type parameters `{p}` and `{q}` are both used as " ++
+    s!"trait dictionaries of `{m}` outside the trait-to-class emission (`--emit-classes`); " ++
+    "the two would be read as one `Deps` field"
+
+/-- The refusal message of the parse of the function item `j`, `none` when it parses. -/
+def itemRefusal (j : Json) : Option String :=
+  match parseHaxItemTExpr j with
+  | .error e => some e
+  | .ok _ => none
+
+-- `A::m(); B::k()`: two dictionaries with distinct method names are translated, and
+-- the methods are the `Deps` fields `m` and `k`.
+#guard itemBody (fnJ [] (letBlockJ "x" (boundCallJ "A" "m") (boundCallJ "B" "k"))) ==
+  some (.letBind "x" (.app "m" []) (.app "k" []))
+#guard match parseHaxItemTExpr
+    (fnJ [] (letBlockJ "x" (boundCallJ "A" "m") (boundCallJ "B" "k"))) with
+  | .ok (some (_, raw, _, _)) =>
+    let pre := (generatePreambleTyped [("f", raw)] "Test" [] [] [] []).1
+    (pre.splitOn "class TestDeps where\n").length == 2 &&
+      (pre.splitOn "\n  m ").length == 2 && (pre.splitOn "\n  k ").length == 2
+  | _ => false
+-- `A::m(); B::m()`: one leaf name through two dictionaries is refused, naming both
+-- parameters and the method.
+#guard itemRefusal (fnJ [] (letBlockJ "x" (boundCallJ "A" "m") (boundCallJ "B" "m"))) ==
+  some (dictRefusal "unknown_fn" "A" "B" "m")
+-- `A::m(); A::m()`: one dictionary, as before.
+#guard itemBody (fnJ [] (letBlockJ "x" (boundCallJ "A" "m") (boundCallJ "A" "m"))) ==
+  some (.letBind "x" (.app "m" []) (.app "m" []))
+-- `enc::<A, B>(); B::m()`: a function that takes both dictionaries, with a method of one.
+#guard itemBody (fnJ [] (letBlockJ "x" (genericCallJ "enc" ["A", "B"]) (boundCallJ "B" "m"))) ==
+  some (.letBind "x" (.app "enc" []) (.app "m" []))
+-- `enc::<A, B>(); enc::<B, A>()`: one `Deps` field at two instances is refused.
+#guard itemRefusal (fnJ [] (letBlockJ "x" (genericCallJ "enc" ["A", "B"])
+    (genericCallJ "enc" ["B", "A"]))) ==
+  some ("unsupported construct in `unknown_fn`: `enc` is reached at two instances of the " ++
+    "type parameters used as trait dictionaries outside the trait-to-class emission " ++
+    "(`--emit-classes`); the two would be read as one `Deps` field")
+
+/-- The function item `nm` of the crate `k` with the type parameters `tps` and the
+    body `body`. -/
+def genericFnItem (nm : String) (tps : List String) (body : Json) : Json :=
+  (fnItemWithParams nm #[] body).setObjVal! "generics" (Json.mkObj [("params",
+    Json.arr (tps.map fun p => Json.mkObj [
+      ("name", Json.mkObj [("Plain", Json.mkObj [("name", Json.str p)])]),
+      ("kind", Json.mkObj [("Type", Json.mkObj [])])]).toArray)])
+
+/-- An export of `f1<X>() { X::m() }`, `f2<Y>() { Y::m() }`, `f<X, Y>() { Y::m() }`
+    and `h<A, B>() { let x = a; b }`. -/
+def dictReachExport (a b : Json) : Json := Json.arr #[
+  genericFnItem "f1" ["X"] (boundCallJ "X" "m"),
+  genericFnItem "f2" ["Y"] (boundCallJ "Y" "m"),
+  genericFnItem "f" ["X", "Y"] (boundCallJ "Y" "m"),
+  genericFnItem "h" ["A", "B"] (letBlockJ "x" a b)]
+
+/-- The names of the definitions of the parse of `j`, or its refusal. -/
+def dictReachParse (j : Json) (opaqueFns : List String := []) : Except String (List String) :=
+  (parseHaxFileWithTExprReport j (opaqueFns := opaqueFns)).map fun r => r.1.2.2.1.map (·.1)
+
+/-- Equality of parse results, for the guards below. -/
+local instance : BEq (Except String (List String)) where
+  beq
+    | .ok a, .ok b => a == b
+    | .error a, .error b => a == b
+    | _, _ => false
+
+-- `f1::<A>(); f2::<B>()`: the field `m` is reached at `A` through `f1` and at `B`
+-- through `f2`, and `h` is refused.
+#guard dictReachParse (dictReachExport (genericCallJ "f1" ["A"]) (genericCallJ "f2" ["B"])) ==
+  .error (dictRefusal "h" "A" "B" "m")
+-- With `f1` and `f2` opaque, each is a `Deps` field of its own and `h` is translated.
+#guard dictReachParse (dictReachExport (genericCallJ "f1" ["A"]) (genericCallJ "f2" ["B"]))
+    ["f1", "f2"] == .ok ["f", "h"]
+-- `f1::<A>(); B::k()`: distinct fields.
+#guard dictReachParse (dictReachExport (genericCallJ "f1" ["A"]) (boundCallJ "B" "k")) ==
+  .ok ["f1", "f2", "f", "h"]
+-- `f::<A, B>(); B::m()`: `f` reaches `m` at its second type parameter, here `B`.
+#guard dictReachParse (dictReachExport (genericCallJ "f" ["A", "B"]) (boundCallJ "B" "m")) ==
+  .ok ["f1", "f2", "f", "h"]
+-- `f::<A, B>(); A::m()` and `f::<A, B>(); f::<B, A>()` reach `m` at `B` and at `A`.
+#guard dictReachParse (dictReachExport (genericCallJ "f" ["A", "B"]) (boundCallJ "A" "m")) ==
+  .error (dictRefusal "h" "A" "B" "m")
+#guard dictReachParse (dictReachExport (genericCallJ "f" ["A", "B"])
+    (genericCallJ "f" ["B", "A"])) == .error (dictRefusal "h" "A" "B" "m")
 -- A value of a type parameter is refused outside the trait-to-class emission.
 #guard match parseHaxItemTExpr (fnJ ["c"] (varJ (paramTyJ "C") "c")) with
   | .error e => e.startsWith "unsupported construct: a value of a generic type parameter"
