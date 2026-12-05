@@ -417,7 +417,7 @@ name are then two types, and only one of them can be the field's.
 Whether they are two types is a question about the emitted surface, not about
 the hax types: a newtype over `[u64; 5]` and a type parameter both print as
 `Array (Int)` and agree, while a newtype over a type the export does not define
-prints as that type's axiom and does not. `depTypeStr` with the preamble's
+prints as that type's opaque name and does not. `depTypeStr` with the preamble's
 struct lookup is the printer that decides it. -/
 
 /-- The emitted signature of one call site: its argument types and its result
@@ -497,7 +497,7 @@ def depFieldBinders (hooks : ClassEmit.ClassHooks) (sl : String → Option Strin
     - `preamble` : the emitted preamble text (struct defs + Deps class)
     - `projConflicts` : projection-name conflicts to resolve
     - `clashSet` : opaque ADT names that collide with a Deps method name
-      (these must be emitted as `axiom <Name>_T : Type` to avoid the
+      (these must be emitted as the opaque type `<Name>_T` to avoid the
       type-vs-function ambiguity at the namespace level).
 
     `classHooks` is the trait-to-class plan (`Hax.ClassEmit`): its generic
@@ -525,9 +525,9 @@ def generatePreambleTyped (tdefs : List (String × TExpr))
   let structIsPassthrough := computeStructPassthrough structMeta defs
   let baseStructLookup := classHooks.wrapLookup (mkStructLookup structMeta structIsPassthrough)
   -- Compute opaque-ADT-vs-Deps-method clashes: when a type used in a Deps
-  -- signature has the same short name as a Deps method, emit the axiom
+  -- signature has the same short name as a Deps method, emit the opaque type
   -- with a `_T` suffix and route every type reference through that suffix.
-  -- Without this, `axiom VectorCommitment : Type` would collide with
+  -- Without this, `def VectorCommitment : Type` would collide with
   -- `class XDeps where VectorCommitment : Array Int → VectorCommitment`
   -- once the field is `export`ed at the top level.
   let allTCallsForClash := tdefs.foldl (fun acc (_, te) => acc ++ collectTAppCalls te) []
@@ -548,7 +548,7 @@ def generatePreambleTyped (tdefs : List (String × TExpr))
     (allOpaqueForClash.filter (clashDepsNames.contains)
       ++ (allOpaqueForClash ++ newtypes.map (·.1)).filter reservedTypeNames.contains).eraseDups
   -- Augmented lookup: clash names resolve to their `_T` alias (a fresh
-  -- axiom or abbrev emitted at the top of the file). For non-clash names,
+  -- opaque type or abbrev emitted at the top of the file). For non-clash names,
   -- delegate to a clash-aware version of mkStructLookup so that struct
   -- bodies INLINED via resolveStructType also route clashing field-types
   -- to `<name>_T` instead of expanding them (which would re-introduce the
@@ -1883,7 +1883,7 @@ def rewriteNewtypeCtors (newtypes : HaxAdapter.NewtypeMap) (e : ImpExpr) : ImpEx
     `depsParametric` says whether the `Deps` class has fields and therefore
     carries a `variable` binder the definitions stand under, `fnCount` is the
     number of extracted functions and `opaqueTypes` the types the extraction
-    leaves as `axiom`. -/
+    leaves `opaque`. -/
 def moduleDocstring (moduleName crateName : String) (depsParametric : Bool)
     (fnCount : Nat) (opaqueTypes : List String) : String :=
   let depsClassName := s!"{moduleName}Deps"
@@ -1896,7 +1896,7 @@ def moduleDocstring (moduleName crateName : String) (depsParametric : Bool)
     if opaqueTypes.isEmpty then ""
     else
       let names := String.intercalate ", " (opaqueTypes.map fun n => s!"`{n}`")
-      s!"\n* Types the crate does not define, left as `axiom` for the consuming side to\n  instantiate: {names}."
+      s!"\n* Types the crate does not define, left `opaque` for the consuming side to\n  instantiate: {names}."
   let crateDesc :=
     if crateName.isEmpty then "the crate" else s!"the Rust crate `{crateName}`"
   let fnWord := if fnCount == 1 then "function" else "functions"
@@ -2466,7 +2466,7 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
   -- Keep the BASE structLookup (no clash augment) for opaque-ADT
   -- collection — augmenting it would make collectOpaqueAdtNames treat
   -- clashing names as known structs and skip them, leaving `Commitment_T`
-  -- referenced but unaxiomed.
+  -- referenced but undeclared.
   let baseStructLookup := structLookup
   -- Clash-aware base lookup: `mkStructLookup` threads clashSet into
   -- `resolveStructType`, so inlined struct bodies route clashing field
@@ -2578,7 +2578,7 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
   let boolNames := fnTypes.filterMap fun (n, ti) =>
     match ti.retType with | .bool => some n | _ => none
   -- Step 2: collect opaque ADT names from every type the emit references
-  -- and emit `axiom <Name> : Type` declarations. With this, Deps signatures
+  -- and declare each as an opaque type `<Name>`. With this, Deps signatures
   -- can name cipher / block / newtype types instead of collapsing to `Int`.
   let collectFromFnTypeInfoT (ti : HaxAdapter.FnTypeInfo) : List String :=
     ti.paramTypes.foldl (fun acc (_, t) => acc ++ t.collectOpaqueAdtNames baseStructLookup) []
@@ -2587,7 +2587,7 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
     acc ++ collectFromFnTypeInfoT ti) ([] : List String)
   -- Also walk every external call's argument and return types so opaque
   -- ADTs referenced only by Deps-class signatures (not by local return
-  -- types) are axiomed. Without this, types like `Commitment` in
+  -- types) are declared. Without this, types like `Commitment` in
   -- `class XDeps where f : ... → Commitment` would be unresolved.
   -- Uses baseStructLookup (not the clash-augmented one) so clash names
   -- still survive the "known struct" filter.
@@ -2600,21 +2600,21 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
   -- newtype block is emitted from the crate's struct declarations, so it names
   -- the inner type whether or not any body or signature that survives to the
   -- emit mentions it; an opaque inner type reached only that way still needs
-  -- its `axiom`, or the alias has no right-hand side.
+  -- its declaration, or the alias has no right-hand side.
   let opaqueFromNewtypes := newtypes.foldl (fun acc (_, innerTy) =>
     acc ++ innerTy.collectOpaqueAdtNames baseStructLookup) ([] : List String)
   -- Apply the clash-rename: names colliding with a Deps method are emitted
-  -- as `axiom <Name>_T : Type` and the augmented structLookup inside
+  -- as the opaque type `<Name>_T` and the augmented structLookup inside
   -- generatePreambleTyped routes type references to `<Name>_T`. This
   -- preserves the body's ability to call the Deps method by its plain
   -- name while keeping the type unambiguous.
   let renameForClash (n : String) : String :=
     if axiomClashSet.contains n then s!"{n}_T" else n
   -- Newtype-T aliases: for each `(name, innerImpType)` in `newtypes`,
-  -- the `<name>_T` axiom is REPLACED by an `abbrev <name>_T := <Inner>`
+  -- the opaque type `<name>_T` is REPLACED by an `abbrev <name>_T := <Inner>`
   -- so that `«<name>.0» x` (a definitional unwrap) returns `<Inner>`
   -- rather than the opaque alias. Build the set of clashed-renamed
-  -- newtype names so we can filter them out of the axiom emission.
+  -- newtype names so we can filter them out of the opaque-type emission.
   -- The inner type is rendered with the clash-aware `structLookup`, which names
   -- a clashing type, among them an inner newtype, by its alias `<Inner>_T`; the
   -- alias is then a reference `orderTypeDecls` places the inner newtype before.
@@ -2625,10 +2625,10 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
       (aliasName, innerStr)
   let isNewtypeAlias (s : String) : Bool := newtypeRenamed.any (·.1 == s)
   -- Names defined by `inductive` (Rust user enums) should NOT be emitted
-  -- as axioms; they have real constructors below.
+  -- as opaque types; they have real constructors below.
   let isEnum (s : String) : Bool := enumMeta.any fun e => e.name == s || s == s!"{e.name}_T"
   -- `pub type X = T` aliases get emitted as `abbrev X := T`.  Filter their
-  -- names out of the axiom set (so we don't emit `axiom Scalar : Type` AND
+  -- names out of the opaque set (so we don't emit `def Scalar : Type` AND
   -- `abbrev Scalar := Vector UInt8 32` for the same name).
   let isTypeAlias (s : String) : Bool := aliasMeta.any (·.name == s)
   let allOpaque :=
@@ -2638,11 +2638,16 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
     !isNewtypeAlias n && !isEnum n && !isTypeAlias n)).eraseDups
   let axiomsBlock := if allOpaque.isEmpty then ""
     else "/-- Opaque types extracted from hax JSON. Concrete instances are\n    provided by the protocol's bridge-adapter at the CatCrypt surface. -/\n"
-      ++ "\n".intercalate (allOpaque.map fun n => s!"axiom {n} : Type") ++ "\n\n"
+      -- The type and its element are the two components of an opaque pointed type
+      -- `T.impl`, so `T` does not reduce to the witness `PUnit`, and `#print axioms`
+      -- reports no axiom for either.
+      ++ String.join (allOpaque.map fun n =>
+        s!"opaque {n}.impl : (α : Type) × α := ⟨PUnit, ⟨⟩⟩\ndef {n} : Type := {n}.impl.1\n")
+      ++ "\n"
       ++ "-- An element of each opaque type, so that a function generic over\n"
       ++ "-- `[Inhabited T]` applies at it.\n"
       ++ String.join (allOpaque.map fun n =>
-        s!"axiom {n}.inhabitant : {n}\ninstance : Inhabited {n} := ⟨{n}.inhabitant⟩\n")
+        s!"def {n}.inhabitant : {n} := {n}.impl.2\ninstance : Inhabited {n} := ⟨{n}.inhabitant⟩\n")
       ++ "\n"
   -- `pub type X = T` aliases emitted as `abbrev X := T`. Hax resolves
   -- aliases at field-use sites, so these are top-level human-readable
@@ -2670,7 +2675,7 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
   -- Inductive datatypes for user-defined Rust enums. Emitting
   -- `inductive T : Type where ...` gives pattern matches
   -- `match x with | .Variant => ...` real constructors to resolve, where
-  -- `axiom T : Type` would leave them unresolved.
+  -- an opaque `T` would leave them unresolved.
   let compared := comparedAdts allTCallsAxiom (classHooks.genericFns.map (·.name))
     enumMeta structMeta
   let enumDecls : List (String × Nat × String × List String) :=
@@ -2678,7 +2683,7 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
         -- Render `| Name : T1 → T2 → ... → MyEnum` for payload variants.
         -- Payload types go through the clash-augmented `structLookup`, not
         -- `baseStructLookup`: a payload whose type collides with a Deps method
-        -- is axiomed as `<name>_T` (see `allOpaque`), so rendering it bare
+        -- is declared as `<name>_T` (see `allOpaque`), so rendering it bare
         -- would reference a name that does not exist. Rust unit structs used as
         -- payloads — `enum E { V(V) }` over `pub struct V;` — are the case that
         -- bites.
@@ -2691,8 +2696,8 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
           else
             let arrowChain := " → ".intercalate ((v.payload.map renderPayload) ++ [ei.name])
             s!"  | {v.name} : {arrowChain}") |> "\n".intercalate
-        -- An opaque payload is `axiom <T>_T : Type`, which carries no instances,
-        -- so an enum over one cannot derive them either.
+        -- An opaque payload type `<T>_T` carries no `BEq` instance, so an enum
+        -- over one derives no instances.
         let hasOpaquePayload := ei.variants.any fun v =>
           v.payload.any fun ty => allOpaque.contains (renderPayload ty)
         -- `BEq` is derived for the enums a body compares (`comparedAdts`); for a
@@ -2738,10 +2743,10 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
       "/-- Rust enum definitions extracted from hax JSON. -/\n"
         ++ "\n\n".intercalate texts ++ "\n\n"
     else
-      "/-- Newtype tuple-struct aliases: transparent type equalities\n    with definitional `.0` unwraps and definitional constructors. Inner\n    types may themselves be axiomatized (see the axiom block above). -/\n"
+      "/-- Newtype tuple-struct aliases: transparent type equalities\n    with definitional `.0` unwraps and definitional constructors. Inner\n    types may themselves be opaque (see the opaque types above). -/\n"
         ++ "\n".intercalate texts ++ "\n\n")
   -- A variant `T::V` of an opaque type `T` (`allOpaque`) that a body constructs is
-  -- the constant `axiom T.V : A₁ → … → Aₙ → T`, the `Aᵢ` the argument types of
+  -- the constant `opaque T.V : A₁ → … → Aₙ → T`, the `Aᵢ` the argument types of
   -- its first construction. It follows the preamble, which declares the types
   -- the arguments may name.
   let opaqueVariantDecls : List (String × String) :=
@@ -2755,7 +2760,7 @@ def toLeanCertifiedFileTyped (rawTdefs : List (String × TExpr))
           let argStrs := argTys.map fun a =>
             let s := a.toLeanTypeStrSurface structLookup
             if (s.splitOn " ").length > 1 then s!"({s})" else s
-          acc ++ [(name, s!"axiom {name} : {" → ".intercalate (argStrs ++ [tyName])}")]
+          acc ++ [(name, s!"opaque {name} : {" → ".intercalate (argStrs ++ [tyName])}")]
       | _ => acc) []
   let opaqueVariantBlock := if opaqueVariantDecls.isEmpty then ""
     else "/-- Variants of the opaque types that the extracted bodies construct. -/\n"

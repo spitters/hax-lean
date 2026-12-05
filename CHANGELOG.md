@@ -44,7 +44,9 @@
   emit: the crate the export came from (the directory holding
   `hax_frontend_export.json`, passed as `crateName`), the `Deps` class and
   whether the definitions stand under its `variable` binder, the number of
-  extracted functions, and the types left as `axiom`. The header sets no
+  extracted functions, and the types left `opaque`. A type the crate does not
+  define, its inhabitant and its variants are emitted as `opaque` declarations
+  over a pointed witness, so they add nothing to `#print axioms`. The header sets no
   `maxHeartbeats`: thirteen extractions, among them the five largest, elaborate
   inside the 200000 default, and whole-module elaboration of the largest
   measures 16 s. `maxRecDepth 2048` stays, the nested `ImpExpr`/`TExpr` literals
