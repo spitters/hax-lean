@@ -2,6 +2,7 @@ module
 
 public import HaxLean.AST
 public import HaxLean.FoldRange
+public import HaxLean.FoldRangeLast
 public import HaxLean.WhileFoldIterate
 public import HaxLean.Value
 public import HaxLean.Features
