@@ -4651,6 +4651,103 @@ local instance : BEq (Except String (List String)) where
   | .error e => e.startsWith "unsupported construct: a value of a generic type parameter"
   | .ok _ => false
 
+/-! ### A type parameter used only as a trait dictionary
+
+`fn f<G: Ghost>(ghost: &mut G)` whose ghost value is only the receiver of calls
+through the bound of `G` (`ghost.event()`, the argument `&mut *ghost`): the
+parameter `G` is admitted (`dictOnlyParams`), `ghost` is read as `Array Int`, and
+`event` is a single-form write-back callee (`externalWriteTable`), so its call
+rebinds `ghost`. -/
+
+open Hax.EmitterRegressions.QuestionMarkStmt (unitJ)
+
+/-- The type `&P` (`m = false`) or `&mut P` (`m = true`) of the type parameter `p`. -/
+def refParamTyJ (p : String) (m : Bool) : Json :=
+  tyJ (Json.mkObj [("Ref", Json.arr #[Json.mkObj [], paramTyJ p, Json.bool m])])
+
+/-- The reborrow `&*v` or `&mut *v` of the variable `v : &P` or `v : &mut P`. -/
+def paramReborrowJ (p v : String) (m : Bool) : Json :=
+  nodeJ (refParamTyJ p m) (Json.mkObj [("Borrow", Json.mkObj [
+    ("arg", nodeJ (paramTyJ p) (Json.mkObj [("Deref", Json.mkObj [
+      ("arg", varJ (refParamTyJ p m) v)])])),
+    ("borrow_kind", if m then Json.mkObj [("Mut", Json.mkObj [])] else Json.str "Shared")])])
+
+/-- A call of type `()` of the callee `item` on `args`; its function-item type
+    holds `item`. -/
+def unitItemCallJ (item : Json) (args : List Json) : Json :=
+  nodeJ unitJ (Json.mkObj [("Call", Json.mkObj [
+    ("fun", nodeJ (tyJ (Json.mkObj [("FnDef", Json.mkObj [("item", item)])]))
+      (Json.mkObj [("GlobalName", Json.mkObj [("item", item)])])),
+    ("args", Json.arr args.toArray)])])
+
+/-- `P::m(args)`: the method `m` of the trait `k::Tr`, called through the bound of
+    the type parameter `p`, of type `()`. -/
+def boundArgCallJ (p m : String) (args : List Json) : Json :=
+  unitItemCallJ (dictItemJ [("TypeNs", "Tr"), ("ValueNs", m)] [] (Json.mkObj [
+    ("trait", Json.mkObj [("value", Json.mkObj [("value", Json.mkObj [
+      ("generic_args", Json.arr #[Json.mkObj [("Type", paramTyJ p)]])])])]),
+    ("impl", Json.mkObj [("LocalBound", Json.mkObj [])])])) args
+
+/-- `fn f(p₁: t₁, …) -> ret { body }`. -/
+def typedFnJ (params : List (String × Json)) (ret body : Json) : Json :=
+  Json.mkObj [("kind", Json.mkObj [("Fn", Json.mkObj [("def", Json.mkObj [
+    ("params", Json.arr (params.map fun (p, t) =>
+      Json.mkObj [("pat", bindPatJ p), ("ty", t)]).toArray),
+    ("ret", ret), ("body", body)])])])]
+
+/-- `fn f<G: Tr>(ghost: &mut G) { let u = ghost.event(); ghost.event() }`. -/
+def ghostFnJ : Json :=
+  typedFnJ [("ghost", refParamTyJ "G" true)] unitJ
+    (letBlockJ "u" (boundArgCallJ "G" "event" [paramReborrowJ "G" "ghost" true])
+      (boundArgCallJ "G" "event" [paramReborrowJ "G" "ghost" true]))
+
+/-- The call `event(&mut *ghost)` as the parse gives it. -/
+def ghostEventE : ImpExpr := .app "event" [.borrow (.deref (.var "ghost"))]
+
+-- The ghost function is translated; `ghost` is a parameter like any other.
+#guard itemBody ghostFnJ ==
+  some (.letBind "ghost" (.var "ghost") (.letBind "u" ghostEventE ghostEventE))
+-- Each call passes `&mut *ghost : &mut (Array Int)` and has type `()`.
+#guard match parseHaxItemTExpr ghostFnJ with
+  | .ok (some (_, raw, _, _)) => externalWriteTable [("f", raw)] == [("event", 0)]
+  | _ => false
+-- The same table for the typed call written out: `event` writes back its argument 0.
+#guard externalWriteTable [("f",
+  .mk (.app "event" [.mk (.borrow (.mk (.deref (.mk (.var "ghost")
+    (.ref (.slice .int) true))) (.slice .int))) (.ref (.slice .int) true)]) .unit)] ==
+  [("event", 0)]
+
+/-- The refusal of a type parameter in a signature outside the trait-to-class emission. -/
+def sigParamRefusal : String :=
+  "unsupported construct in `unknown_fn`: a generic type parameter in the signature " ++
+    "outside the trait-to-class emission (`--emit-classes`)"
+
+-- `ghost` returned as the tail value is a value of `&mut G` outside a dictionary
+-- position: refused.
+#guard itemRefusal (typedFnJ [("ghost", refParamTyJ "G" true)] (refParamTyJ "G" true)
+    (letBlockJ "u" (boundArgCallJ "G" "event" [paramReborrowJ "G" "ghost" true])
+      (varJ (refParamTyJ "G" true) "ghost"))) == some sigParamRefusal
+-- `ghost` passed to the generic function `helper::<G>`, not a call through the bound:
+-- refused.
+#guard itemRefusal (typedFnJ [("ghost", refParamTyJ "G" true)] unitJ
+    (letBlockJ "u" (boundArgCallJ "G" "event" [paramReborrowJ "G" "ghost" true])
+      (unitItemCallJ (dictItemJ [("ValueNs", "helper")] ["G"] .null)
+        [paramReborrowJ "G" "ghost" true]))) == some sigParamRefusal
+
+-- `fn f<O: Ops, G: Ghost>(ops: &O, ghost: &mut G) { let u = ops.finish(); ghost.event() }`:
+-- two dictionary parameters with distinct methods are both admitted.
+#guard itemBody (typedFnJ [("ops", refParamTyJ "O" false), ("ghost", refParamTyJ "G" true)] unitJ
+    (letBlockJ "u" (boundArgCallJ "O" "finish" [paramReborrowJ "O" "ops" false])
+      (boundArgCallJ "G" "event" [paramReborrowJ "G" "ghost" true]))) ==
+  some (.letBind "ops" (.var "ops") (.letBind "ghost" (.var "ghost")
+    (.letBind "u" (.app "finish" [.borrow (.deref (.var "ops"))]) ghostEventE)))
+-- With the one method `event` through both, the field is reached at `O` and at `G`:
+-- refused.
+#guard itemRefusal (typedFnJ [("ops", refParamTyJ "O" false), ("ghost", refParamTyJ "G" true)]
+    unitJ (letBlockJ "u" (boundArgCallJ "O" "event" [paramReborrowJ "O" "ops" false])
+      (boundArgCallJ "G" "event" [paramReborrowJ "G" "ghost" true]))) ==
+  some (dictRefusal "unknown_fn" "G" "O" "event")
+
 /-- An export of `f a = a`, of `bad a` reading a value of a type parameter, and of
     `g x y = bad x y`. -/
 def keepGoingExport : Json :=

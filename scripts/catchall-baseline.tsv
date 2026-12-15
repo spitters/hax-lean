@@ -422,3 +422,5 @@ HaxLean/HaxAdapter.lean	validateExtraction	fallback []	2
 HaxLean/HaxAdapter.lean	variantCtorValue?	getD .unknown	1
 HaxLean/HaxAdapter.lean	inherentImplsOf	getD [] (toOption.toList)	2
 HaxLean/HaxAdapter.lean	parseHaxItemTExpr	getD [] (toOption.toList)	1
+HaxLean/HaxAdapter.lean	dictParamStray	fallback []	1
+HaxLean/HaxAdapter.lean	haxTyStrayParams	fallback []	1

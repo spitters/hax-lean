@@ -4448,6 +4448,38 @@ partial def haxTyHasParam : Json → Bool
   | .arr xs => xs.toList.any haxTyHasParam
   | _ => false
 
+/-- The names of the generic type parameters (`Param`, other than `_dyn`) of a hax
+    type that `haxTyHasParam` reads: outside an associated-type projection (`Alias`)
+    and a function-item type (`FnDef`). A `Param` without a name is `?`. -/
+partial def haxTyStrayParams : Json → List String
+  | .obj kvs => kvs.toList.flatMap fun (k, v) =>
+    if k == "Param" then
+      match (v.getObjValAs? String "name").toOption with
+      | some n => if n == "_dyn" then [] else [n]
+      | none => ["?"]
+    else if k == "Alias" || k == "FnDef" then [] else haxTyStrayParams v
+  | .arr xs => xs.toList.flatMap haxTyStrayParams
+  | _ => []
+
+/-- Whether a hax type mentions a generic type parameter that `haxTyHasParam` reads
+    (`haxTyStrayParams`) other than the parameters `dictOnly`. -/
+def haxTyHasParamOutside (dictOnly : List String) (ty : Json) : Bool :=
+  (haxTyStrayParams ty).any (!dictOnly.contains ·)
+
+/-- The type parameter `P` of a hax type that is `P` itself or a reference `&P` or
+    `&mut P` (`Ref` with the payload `[region, P]` or `[region, P, mutability]`). -/
+def haxTyDictParam? (ty : Json) : Option String :=
+  let kind (t : Json) : Json := match t.getObjVal? "value" with
+    | .ok k => k
+    | .error _ => t
+  let param (t : Json) : Option String := do
+    let p ← ((kind t).getObjVal? "Param").toOption
+    let n ← (p.getObjValAs? String "name").toOption
+    if n == "_dyn" then none else some n
+  match (kind ty).getObjVal? "Ref" with
+  | .ok (.arr #[_, inner]) | .ok (.arr #[_, inner, _]) => param inner
+  | _ => param ty
+
 /-- Whether a hax type has a reference type `Ref` whose payload is not the array
     `[region, inner]` or `[region, inner, mutability]` that `parseHaxType` reads.
     `parseHaxType` reads such a node as `.unknown`, which hides a `&mut` from the
@@ -4697,6 +4729,80 @@ def dictConflictMsg (name m : String) (i i' : List String) : String :=
     s!"unsupported construct in `{name}`: `{m}` is reached at two instances of the type " ++
       "parameters used as trait dictionaries" ++ tail
 
+/-- The type parameters of the function-item type of the callee of the call payload
+    `call` (the object under `Call`) when the callee is a trait method called
+    through a bound (`DictUse.bound`); `none` for any other callee. -/
+def boundCallParams? (call : Json) : Option (List String) := do
+  let fn ← (call.getObjVal? "fun").toOption
+  let ty ← (fn.getObjVal? "ty").toOption
+  let kind := match ty.getObjVal? "value" with
+    | .ok k => k
+    | .error _ => ty
+  let u ← dictUseOfFnDef (← (kind.getObjVal? "FnDef").toOption)
+  if u.bound then some u.params else none
+
+mutual
+/-- The type parameters of the types of the nodes of a hax body (expressions and
+    patterns, `haxTyStrayParams`) other than the nodes in a dictionary position:
+    a node of type `P`, `&P` or `&mut P` (`haxTyDictParam?`) that is an argument
+    of a trait method called through a bound whose function-item type mentions `P`
+    (`boundCallParams?`), as a variable, possibly under a borrow, a dereference, a
+    pointer coercion or an ascription (`dictArgStray`). -/
+partial def dictParamStray : Json → List String
+  | .arr xs => xs.toList.flatMap dictParamStray
+  | .obj kvs =>
+    match kvs.toList.lookup "contents", kvs.toList.lookup "ty" with
+    | some c@(.obj ckvs), some tyJ =>
+      haxTyStrayParams tyJ ++
+        match ckvs.toList.lookup "Call" with
+        | some call@(.obj callKvs) =>
+          match boundCallParams? call with
+          | some ps => callKvs.toList.flatMap fun (k, v) =>
+              match k, v with
+              | "args", .arr as => as.toList.flatMap (dictArgStray ps)
+              | _, _ => dictParamStray v
+          | none => dictParamStray c
+        | _ => dictParamStray c
+    | _, _ => kvs.toList.flatMap fun (_, v) => dictParamStray v
+  | _ => []
+
+/-- The type parameters of the types of the nodes of an argument `j` of a trait
+    method called through a bound whose function-item type mentions the parameters
+    `ps`, other than those of a dictionary position (`dictParamStray`). -/
+partial def dictArgStray (ps : List String) (j : Json) : List String :=
+  match j.getObjVal? "contents", j.getObjVal? "ty" with
+  | .ok c@(.obj _), .ok tyJ =>
+    let inner (key sub : String) : List String :=
+      match c.getObjVal? key >>= (·.getObjVal? sub) with
+      | .ok x => dictArgStray ps x
+      | .error _ => dictParamStray j
+    match haxTyDictParam? tyJ, objKey? c with
+    | some p, some k =>
+      if !ps.contains p then dictParamStray j
+      else if k == "VarRef" then []
+      else if k == "Borrow" || k == "Deref" then inner k "arg"
+      else if k == "PointerCoercion" || k == "Use" || k == "ValueTypeAscription" then
+        inner k "source"
+      else dictParamStray j
+    | _, _ => dictParamStray j
+  | _, _ => dictParamStray j
+end
+
+/-- The type parameters of a function that the typed parse admits outside the
+    trait-to-class emission, with the body `body`, the parameter types `paramTys`
+    and the return types `retTys`. Such a parameter `P` is a type parameter of a
+    trait method called through a bound in the body (`DictUse.bound`); every value
+    of a type mentioning `P` in the body is an argument of such a call
+    (`dictParamStray`); every parameter type that mentions `P` is `P`, `&P` or
+    `&mut P` (`haxTyDictParam?`); and no return type mentions `P`. Its values
+    are the state the bound calls thread, read as `Array Int` by `parseHaxType`;
+    a `&mut P` parameter is written back as any `&mut` parameter. -/
+def dictOnlyParams (body : Json) (paramTys retTys : List Json) : List String :=
+  let cands := (((dictUses body).filter (·.bound)).flatMap (·.params)).eraseDups
+  let stray := dictParamStray body ++ retTys.flatMap haxTyStrayParams ++
+    paramTys.flatMap fun t => if (haxTyDictParam? t).isSome then [] else haxTyStrayParams t
+  cands.filter (!stray.contains ·)
+
 /-- The refusal of a construct of a hax function body that the typed parse does
     not translate, found by one walk of the body JSON:
 
@@ -4719,20 +4825,21 @@ def dictConflictMsg (name m : String) (i i' : List String) : String :=
       unsafe block (`BuiltinUnsafe`) is not refused.
 
     `loopId` is the local id of the innermost enclosing loop; `argPos` says that
-    the node is a call argument. -/
-partial def bodyRefusal? (loopId : Option Nat) (argPos : Bool) (j : Json) :
-    Option String :=
+    the node is a call argument; a value of a type parameter of `dictOnly`
+    (`dictOnlyParams`) is not refused. -/
+partial def bodyRefusal? (loopId : Option Nat) (argPos : Bool) (j : Json)
+    (dictOnly : List String := []) : Option String :=
   let children (lid : Option Nat) (x : Json) : Option String :=
     match x with
-    | .obj kvs => kvs.toList.findSome? fun (_, v) => bodyRefusal? lid false v
-    | .arr xs => xs.toList.findSome? (bodyRefusal? lid false)
+    | .obj kvs => kvs.toList.findSome? fun (_, v) => bodyRefusal? lid false v dictOnly
+    | .arr xs => xs.toList.findSome? (fun v => bodyRefusal? lid false v dictOnly)
     | _ => none
   match j with
-  | .arr xs => xs.toList.findSome? (bodyRefusal? loopId false)
+  | .arr xs => xs.toList.findSome? (fun v => bodyRefusal? loopId false v dictOnly)
   | .obj _ =>
     match j.getObjVal? "contents", j.getObjVal? "ty" with
     | .ok c@(.obj _), .ok tyJ =>
-      if haxTyHasParam tyJ then
+      if haxTyHasParamOutside dictOnly tyJ then
         some ("unsupported construct: a value of a generic type parameter outside the " ++
           "trait-to-class emission (`--emit-classes`)")
       else if haxTyHasUnreadRef tyJ then
@@ -4746,7 +4853,7 @@ partial def bodyRefusal? (loopId : Option Nat) (argPos : Bool) (j : Json) :
         let lid := match j.getObjVal? "hir_id" with
           | .ok (.arr #[_, n]) => n.getNat?.toOption
           | _ => none
-        bodyRefusal? lid false (field "Loop" "body")
+        bodyRefusal? lid false (field "Loop" "body") dictOnly
       | some "Break" | some "Continue" =>
         let key := (objKey? c).getD ""
         let target := (c.getObjVal? key >>= (·.getObjVal? "label") >>=
@@ -4764,12 +4871,13 @@ partial def bodyRefusal? (loopId : Option Nat) (argPos : Bool) (j : Json) :
           | .ok pj => patRefusal? pj
         if closureWritesCapture cdata then
           some "unsupported construct: a closure that writes a variable it captures"
-        else paramR <|> bodyRefusal? none false (field "Closure" "body")
+        else paramR <|> bodyRefusal? none false (field "Closure" "body") dictOnly
       | some "Call" =>
         let argsR := match (c.getObjVal? "Call" >>= (·.getObjValAs? (Array Json) "args")) with
-          | .ok args => args.toList.findSome? (bodyRefusal? loopId true)
+          | .ok args => args.toList.findSome? (fun a => bodyRefusal? loopId true a dictOnly)
           | _ => none
-        iterAdapterCallRefusal? j <|> argsR <|> bodyRefusal? loopId false (field "Call" "fun")
+        iterAdapterCallRefusal? j <|> argsR <|>
+          bodyRefusal? loopId false (field "Call" "fun") dictOnly
       | some "Borrow" =>
         let isMut := ((c.getObjVal? "Borrow" >>= (·.getObjVal? "borrow_kind") >>=
           (·.getObjVal? "Mut")).toOption).isSome
@@ -4780,11 +4888,11 @@ partial def bodyRefusal? (loopId : Option Nat) (argPos : Bool) (j : Json) :
           let arg := field "Borrow" "arg"
           match (decoratedContents arg).getObjVal? "Deref" with
           | .ok d => bodyRefusal? loopId (isMut && argPos)
-              ((d.getObjVal? "arg").toOption.getD .null)
-          | _ => bodyRefusal? loopId false arg
+              ((d.getObjVal? "arg").toOption.getD .null) dictOnly
+          | _ => bodyRefusal? loopId false arg dictOnly
       | some "PointerCoercion" | some "Use" | some "ValueTypeAscription" =>
         if argPos then
-          bodyRefusal? loopId true (field ((objKey? c).getD "") "source")
+          bodyRefusal? loopId true (field ((objKey? c).getD "") "source") dictOnly
         else children loopId c
       | some "Match" =>
         match forLoopRefusal? ((c.getObjVal? "Match").toOption.getD .null) with
@@ -6339,9 +6447,14 @@ partial def parseHaxItemTExpr (j : Json) (implMap : ImplSelfTypeMap := {})
     let bodyJ := thirBodyExpr (← defLike.getObjVal? "body")
     -- The constructs of the body the typed parse does not translate, and a
     -- generic type parameter in the signature, are refused.
-    let sigTys : List Json := ((fnDefParams? defLike).getD #[]).toList.filterMap
-      (fun p => (p.getObjVal? "ty").toOption) ++ (defLike.getObjVal? "ret").toOption.toList
-    if sigTys.any haxTyHasParam then
+    let paramTys : List Json := ((fnDefParams? defLike).getD #[]).toList.filterMap
+      (fun p => (p.getObjVal? "ty").toOption)
+    let retTys : List Json := (defLike.getObjVal? "ret").toOption.toList
+    let sigTys : List Json := paramTys ++ retTys
+    -- A type parameter whose values are only arguments of calls through its bound
+    -- (`dictOnlyParams`) is admitted in the parameter types and in the body.
+    let dictOnly := dictOnlyParams bodyJ paramTys retTys
+    if sigTys.any (haxTyHasParamOutside dictOnly) then
       throw (s!"unsupported construct in `{name}`: a generic type parameter in the " ++
         "signature outside the trait-to-class emission (`--emit-classes`)")
     -- A const generic parameter that neither the function nor its `impl` declares (one
@@ -6361,7 +6474,7 @@ partial def parseHaxItemTExpr (j : Json) (implMap : ImplSelfTypeMap := {})
     if (bodyDictUses.flatMap (·.params)).eraseDups.length ≥ 2 then
       if let some (m, i, i') := dictConflict? (dictReached implMap.dictReach bodyDictUses) then
         throw (dictConflictMsg name m i i')
-    if let some msg := bodyRefusal? none false bodyJ then
+    if let some msg := bodyRefusal? none false bodyJ dictOnly then
       throw s!"{msg} (in `{name}`)"
     let body ← parseHaxTExpr bodyJ implMap
     -- A local variable read outside every binder of it is a binder the parse has
