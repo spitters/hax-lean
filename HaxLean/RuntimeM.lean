@@ -76,21 +76,51 @@ open _root_.Std.WP Lean.Order
 /-- The `Std.WP` interpretation of `RustM α`: a value satisfies `post`, a failure `epost`,
 and divergence no postcondition. -/
 instance RustM.instStdWP {α : Type u} : _root_.Std.WP.WP (RustM α) α Prop (Error → Prop) where
-  wpTrans x := ⟨fun post epost => match x with
+  trans x := PredTrans.mk (fun post epost => match x with
     | .ok a => post a
     | .fail e => epost e
-    | .div => False⟩
-  wp_trans_monotone x := fun _ _ _ _ hepost hpost => by
-    cases x with
-    | ok a => exact hpost a
-    | fail e => exact hepost e
-    | div => exact id
+    | .div => False)
+    (fun {_ _ _ _} hpost hepost => by
+      cases x with
+      | ok a => exact hpost a
+      | fail e => exact hepost e
+      | div => exact id)
+
+/-- `wp` of a successful `RustM` computation. -/
+@[simp, grind =] theorem RustM.wp_ok {α : Type u} (a : α) (post : α → Prop)
+    (epost : Error → Prop) : wp (RustM.ok a) post epost = post a := by
+  show (PredTrans.mk _ _).apply post epost = _
+  rw [PredTrans.apply_mk]
+
+/-- `wp` of a failed `RustM` computation. -/
+@[simp, grind =] theorem RustM.wp_fail {α : Type u} (e : Error) (post : α → Prop)
+    (epost : Error → Prop) : wp (RustM.fail e) post epost = epost e := by
+  show (PredTrans.mk _ _).apply post epost = _
+  rw [PredTrans.apply_mk]
+
+/-- `wp` of a divergent `RustM` computation. -/
+@[simp, grind =] theorem RustM.wp_div {α : Type u} (post : α → Prop)
+    (epost : Error → Prop) : wp (RustM.div : RustM α) post epost = False := by
+  show (PredTrans.mk _ _).apply post epost = _
+  rw [PredTrans.apply_mk]
 
 /-- `RustM` as a `Std.WP.WPMonad` over `Prop` with exception postcondition `Error → Prop`. -/
 instance RustM.instStdWPMonad : _root_.Std.WP.WPMonad RustM.{u} Prop (Error → Prop) where
   toWP _ := inferInstance
-  pure_le_wp_pure _ _ _ := PartialOrder.rel_refl
-  bind_le_wp_bind x _ := fun _ _ => by cases x <;> exact id
+  pure_le_wp_pure a post epost := by
+    show post a ⊑ wp (RustM.ok a) post epost
+    rw [RustM.wp_ok]
+  bind_le_wp_bind x f post epost := by
+    cases x with
+    | ok a =>
+      show wp (RustM.ok a) (fun a => wp (f a) post epost) epost ⊑ wp (f a) post epost
+      rw [RustM.wp_ok]
+    | fail e =>
+      show wp (RustM.fail e) _ epost ⊑ wp (RustM.fail e) post epost
+      rw [RustM.wp_fail, RustM.wp_fail]
+    | div =>
+      show wp (RustM.div) _ epost ⊑ wp (RustM.div) post epost
+      rw [RustM.wp_div, RustM.wp_div]
 
 end HaxLean.Aeneas.Std
 
@@ -103,7 +133,10 @@ open _root_.Std.WP Lean.Order
 `g`, postcondition `r = v`. -/
 theorem triple_of_guard {α : Type} {g : Prop} {x : RustM α} {v : α} {epost : Error → Prop}
     (h : g → x = pure v) : Triple x g (fun r => r = v) epost :=
-  ⟨fun hg => by rw [h hg]; rfl⟩
+  ⟨fun hg => by
+    rw [h hg]
+    show wp (RustM.ok v) _ _
+    rw [RustM.wp_ok]⟩
 
 /-! ### Checked arithmetic -/
 
@@ -486,7 +519,11 @@ theorem unwrapM_of_guard {α : Type} (o : Option α) (h : o.isSome) :
 @[spec]
 theorem unwrapM_spec {α : Type} (o : Option α) {epost : Error → Prop} :
     Triple (unwrapM o) (o.isSome = true) (fun r => o = some r) epost :=
-  ⟨fun h => by rw [unwrapM_of_guard o h]; exact (Option.some_get h).symm⟩
+  ⟨fun h => by
+    rw [unwrapM_of_guard o h]
+    show wp (RustM.ok _) _ _
+    rw [RustM.wp_ok]
+    exact (Option.some_get h).symm⟩
 
 /-- `Option::expect`, failing on `none`; the message is not modelled. -/
 def expectM {α β : Type} (o : Option α) (_msg : β) : RustM α :=
@@ -501,7 +538,11 @@ theorem expectM_of_guard {α β : Type} (o : Option α) (msg : β) (h : o.isSome
 @[spec]
 theorem expectM_spec {α β : Type} (o : Option α) (msg : β) {epost : Error → Prop} :
     Triple (expectM o msg) (o.isSome = true) (fun r => o = some r) epost :=
-  ⟨fun h => by rw [expectM_of_guard o msg h]; exact (Option.some_get h).symm⟩
+  ⟨fun h => by
+    rw [expectM_of_guard o msg h]
+    show wp (RustM.ok _) _ _
+    rw [RustM.wp_ok]
+    exact (Option.some_get h).symm⟩
 
 /-- `assert!(b)`: `massert`, failing when `b` is false. -/
 def assertM (b : Bool) : RustM Unit :=
@@ -527,7 +568,10 @@ def assert_failedM {α β γ δ : Type} (_kind : α) (_left : β) (_right : γ) 
 theorem assert_failedM_spec {α β γ δ : Type} (kind : α) (left : β) (right : γ) (msg : δ)
     {post : Unit → Prop} {epost : Error → Prop} :
     Triple (assert_failedM kind left right msg) (epost .panic) post epost :=
-  ⟨fun h => h⟩
+  ⟨fun h => by
+    show wp (RustM.fail Error.panic) _ _
+    rw [RustM.wp_fail]
+    exact h⟩
 
 /-- `panic!()`: a panic at any result type. -/
 def panicM {α : Type} : RustM α :=
@@ -537,7 +581,10 @@ def panicM {α : Type} : RustM α :=
 @[spec]
 theorem panicM_spec {α : Type} {post : α → Prop} {epost : Error → Prop} :
     Triple (panicM (α := α)) (epost .panic) post epost :=
-  ⟨fun h => h⟩
+  ⟨fun h => by
+    show wp (RustM.fail Error.panic) _ _
+    rw [RustM.wp_fail]
+    exact h⟩
 
 /-! ### Counted loops with a monadic body -/
 

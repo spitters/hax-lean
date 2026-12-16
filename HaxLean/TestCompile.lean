@@ -46,7 +46,7 @@ def arithTest :=
 
 -- Capitalized builtins (hax adapter output)
 def arithTestCap :=
-  Hax.Add (Hax.Mul 3 4) (Hax.Neg 1)
+  Hax.Add (Hax.Mul (3 : Int) 4) (Hax.Neg 1)
 
 #eval (arithTestCap : Int)  -- 11
 
